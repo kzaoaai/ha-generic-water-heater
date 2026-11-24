@@ -794,10 +794,11 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
   the surplus power sensor was set on both heaters that morning.
   841 tests pass. A read of the release notes against the code before publishing corrected one
   README sentence (what happens while the sensor has no reading). It does nothing until
-  `surplus_power_entity` is set on each heater, which on the owner's install waits for the
-  inverter integration's `PV Surplus Power` sensor (its 0.3.33, installed there the same day
-  and waiting for the same restart). To see on hardware once both are live
-  and configured: on a surplus one heater starts, the second a minute or more later and only if
+  `surplus_power_entity` is set on each heater; on the owner's install both point at the
+  inverter integration's `PV Surplus Power` sensor (its 0.3.33). A review of the first day is
+  filed for the evening of 2026-11-24 (the owner's ops follow-up F72); start from its answer.
+  To turn it off, empty that field on each heater. To see on hardware: on a surplus one heater
+  starts, the second a minute or more later and only if
   the reading allows; `fleet_hold_reason` and `Waiting for more surplus` on the one waiting;
   `element_draw_w` near 1850 and 1200 after each has run once; on a shortfall one relay
   operation, not two, and the other heater's `smart_eco_state` staying `Heating in eco`. Not
