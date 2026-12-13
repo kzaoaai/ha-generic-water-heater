@@ -309,6 +309,15 @@ class SmartEcoMixin:
             if not self._utility_active:
                 self._utility_active_since = None
                 self._utility_credited = False
+            elif self._utility_credited and (
+                self._utility_active_since is None
+                or now - self._utility_active_since < self._utility_hold
+            ):
+                # Active only on the credit: the ride keeps the element on and
+                # earns nothing, so the hold counts again from the return
+                # (seventh review: a credited ride's unavailable seconds were
+                # counted toward the hold once the credit dropped).
+                self._utility_active_since = None
             return self._utility_active
         if self._utility_active_since is None:
             self._utility_active_since = now

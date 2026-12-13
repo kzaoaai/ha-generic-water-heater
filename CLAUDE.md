@@ -506,7 +506,10 @@ relay reads on (`trust`; a utility first read later is not credited); after a re
 and a credit given at a replayed ON lifted a park the grace then kept lifted. The credit is a flag
 (`_utility_credited`), not a moved timestamp: it counts only while the relay reads on and is
 dropped at the first read with it off (a moved timestamp outlived the element and a later draw
-started heat on a utility seen for seconds). Without the credit a hold longer than the grace parked
+started heat on a utility seen for seconds); a credited ride earns nothing, so the hold counts
+again from the utility's return. The cost: inside the hold window after a credit, a relay blip of a
+few seconds drops the credit, so the relay is switched off when it returns and on again when the
+hold completes (seventh review; at 0 nothing happens). Without the credit a hold longer than the grace parked
 a heating tank and started it again at every restart; credited at the first read with no relay
 test, a reload inside a hold started heat.
 `eco_input_dropout_seconds`: a surplus or utility entity that reads unavailable or unknown keeps
