@@ -516,7 +516,6 @@ async def test_the_hold_starts_no_unavailable_repair_and_no_failsafe_warning(
 @pytest.mark.parametrize(
     ("service", "data"),
     [
-        ("set_operation_mode", {"operation_mode": STATE_ELECTRIC}),
         ("set_operation_mode", {"operation_mode": STATE_PERFORMANCE}),
         ("turn_on", {}),
     ],
@@ -548,6 +547,27 @@ async def test_a_person_asking_for_heat_gives_the_sensor_another_try(
         assert relay(hass) == STATE_OFF
         assert stale(hass) == 40
         assert issue(hass, STALE, entry) is not None
+
+
+async def test_repeating_the_mode_in_force_is_not_asking_for_heat(hass, world):  # noqa: F811
+    """wh-3: the held tank is in electric, and electric again is an echo.
+
+    A card, HomeKit or a timed automation sends back the mode it read. Before,
+    that gave a dead sensor another 30 minutes of heat every time it came.
+    """
+    with freeze_time(T0) as frozen:
+        entry = await held(hass, frozen)
+        assert heater(hass).state == STATE_ELECTRIC, "test premise"
+        await hass.services.async_call(
+            "water_heater",
+            "set_operation_mode",
+            {"entity_id": UPSTAIRS, "operation_mode": STATE_ELECTRIC},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        assert stale(hass) == 40
+        assert issue(hass, STALE, entry) is not None
+        assert relay(hass) == STATE_OFF
 
 
 async def test_turn_on_is_asking_for_heat_under_always_on_too(hass, world):  # noqa: F811

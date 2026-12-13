@@ -10,7 +10,7 @@ from datetime import timedelta
 
 from freezegun import freeze_time
 import pytest
-from homeassistant.components.water_heater import STATE_ELECTRIC
+from homeassistant.components.water_heater import STATE_PERFORMANCE
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 
 from custom_components.generic_water_heater.diagnostics import (
@@ -59,7 +59,9 @@ async def test_a_held_reading_stops_the_count(hass, world):  # noqa: F811
 @pytest.mark.parametrize(
     ("service", "data"),
     [
-        ("set_operation_mode", {"operation_mode": STATE_ELECTRIC}),
+        # Performance, not electric: the tank heats in electric, and electric
+        # again is a repeat, which since wh-3 never reaches the retry.
+        ("set_operation_mode", {"operation_mode": STATE_PERFORMANCE}),
         ("turn_on", {}),
     ],
 )

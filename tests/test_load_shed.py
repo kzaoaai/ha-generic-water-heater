@@ -295,3 +295,55 @@ async def test_a_relay_that_reappears_on_during_a_shed_is_switched_back_off(hass
         "a shed element that reappeared ON was left drawing"
     )
     assert hass.states.get(UPSTAIRS).attributes["load_shed"] is True
+
+
+async def test_repeating_the_mode_in_force_does_not_lift_a_shed(hass, world):  # noqa: F811
+    """wh-3: a shed leaves the mode at electric, and electric again is an echo.
+
+    A dashboard, HomeKit, a timed automation, or the load balancer's own
+    fallback restore of a saved mode still in force, sends back what it read.
+    Before, that lifted the shed and started the element against the balancer.
+    A different mode is a person and lifts it, as it always did.
+    """
+    with freeze_time(TRIGGER) as frozen:
+        live = await heating(hass, world)
+        upstairs = live["Upstairs"]
+        await shed(hass, UPSTAIRS)
+        assert upstairs._current_operation == STATE_ELECTRIC, "test premise"
+        assert upstairs._load_shed, "test premise"
+        frozen.tick(MIN_OFF_HOLD)
+
+        await hass.services.async_call(
+            "water_heater",
+            "set_operation_mode",
+            {"entity_id": UPSTAIRS, "operation_mode": STATE_ELECTRIC},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        assert upstairs._load_shed
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_OFF
+
+        await hass.services.async_call(
+            "water_heater",
+            "set_operation_mode",
+            {"entity_id": UPSTAIRS, "operation_mode": STATE_PERFORMANCE},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+        assert not upstairs._load_shed
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_ON
+
+
+async def test_turn_on_still_lifts_a_shed(hass, world):  # noqa: F811
+    """wh-3 left turn_on alone: pressing ON is a person, whatever the mode."""
+    with freeze_time(TRIGGER) as frozen:
+        live = await heating(hass, world)
+        upstairs = live["Upstairs"]
+        await shed(hass, UPSTAIRS)
+        frozen.tick(MIN_OFF_HOLD)
+        await hass.services.async_call(
+            "water_heater", "turn_on", {"entity_id": UPSTAIRS}, blocking=True
+        )
+        await hass.async_block_till_done()
+        assert not upstairs._load_shed
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_ON

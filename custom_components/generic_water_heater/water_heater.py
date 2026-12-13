@@ -828,8 +828,9 @@ class GenericWaterHeater(
         """Set new operation mode.
 
         Now that an external load balancer uses the shed/release services, a
-        call landing here is unambiguously a person, so it is safe to treat as
-        manual intent.
+        call that changes the mode is a person, so it is treated as manual
+        intent. One that repeats the mode in force lifts no shed and retries no
+        stale reading (see ``mode_changes``).
 
         ``eco_already_paused`` is for callers that have just paused Smart Eco
         for this same action themselves (turn_on): leaving an eco-parked OFF
@@ -853,11 +854,23 @@ class GenericWaterHeater(
             await self._async_control_heating()
             return
 
+        # Only a mode that differs from the one the entity reports is a person
+        # choosing it, as in async_set_temperature. A dashboard, HomeKit or a
+        # timed automation that sends back the mode it read, and the load
+        # balancer's fallback restore of a mode that is still in force, are
+        # echoes: lifting a shed on one started a 2 kW element against the
+        # balancer, and pardoning a stale-reading hold gave a dead sensor
+        # another 30 minutes of heat. Read before a cycle is ended below,
+        # which can put the mode back to the one asked for. turn_on lifts and
+        # retries by itself before it lands here, so a person pressing ON
+        # still does both.
+        mode_changes = operation_mode != self._current_operation
+
         # Any mode a person sets replaces a wall-switch performance run and its
         # bound; the promotion itself re-arms the bound after this call.
         self._clear_manual_performance_bound()
 
-        if operation_mode in (STATE_ELECTRIC, STATE_PERFORMANCE):
+        if operation_mode in (STATE_ELECTRIC, STATE_PERFORMANCE) and mode_changes:
             # The one way out of a stale-reading hold besides the reading
             # moving: a person asking for heat (see _retry_stale_reading).
             self._retry_stale_reading("operation mode")
@@ -874,7 +887,8 @@ class GenericWaterHeater(
         old_mode = self._current_operation
 
         if operation_mode in (STATE_ELECTRIC, STATE_PERFORMANCE):
-            self._clear_load_shed("set_operation_mode")
+            if mode_changes:
+                self._clear_load_shed("set_operation_mode")
             self._smart_eco_last_heating_mode = operation_mode
             self._runtime["smart_eco_last_heating_mode"] = operation_mode
 
