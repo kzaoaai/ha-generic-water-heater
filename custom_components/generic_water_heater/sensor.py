@@ -444,6 +444,24 @@ async def async_setup_entry(hass, entry, async_add_entities):
                     device_has_name=device_has_name,
                 )
             )
+    else:
+        # Switched off: the four go from the registry rather than stay listed
+        # as "no longer provided" (wh-31). Switching the sensor back on brings
+        # the same entity ids back (name_heater_entity).
+        remove_switched_off_entities(
+            hass,
+            entry.entry_id,
+            "sensor",
+            [f"{DOMAIN}_{entry.entry_id}_legionella_risk"]
+            + [
+                f"{DOMAIN}_{entry.entry_id}_{detail._key}"
+                for detail in (
+                    DaysUntilDisinfectionSensor,
+                    DisinfectionDueSensor,
+                    DisinfectionHoldProgressSensor,
+                )
+            ],
+        )
 
     power_sensor = (data.get(CONF_POWER_SENSOR) or "").strip() or None
     meter = power_sensor

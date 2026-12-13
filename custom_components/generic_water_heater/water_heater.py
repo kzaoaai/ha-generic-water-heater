@@ -52,7 +52,7 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 import homeassistant.util.dt as dt_util
 
 from . import (
-    celsius_system,
+    CONF_ENABLE_LEGIONELLA_SENSOR,
     CONF_ENABLE_FORECAST_PREHEAT,
     CONF_FORECAST_ENTITY,
     CONF_FORECAST_MIN_KWH,
@@ -256,6 +256,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             float(surplus_boost_target) if surplus_boost_target is not None else None
         ),
         forecast_preheat=_forecast_preheat_config(data),
+        legionella_enabled=bool(data.get(CONF_ENABLE_LEGIONELLA_SENSOR, False)),
     )
     runtime["water_heater_entity"] = entity
     async_add_entities([entity])
@@ -408,9 +409,14 @@ class GenericWaterHeater(
         surplus_boost_target=None,
         forecast_preheat=None,
         surplus_power_entity=None,
+        legionella_enabled=True,
     ):
         """Initialize the water_heater device."""
         self.hass = hass
+        # Whether the legionella sensor is switched on. It is what judges a
+        # hold and the select is the policy's only control, so without it no
+        # policy runs (wh-31; see _disinfection_possible).
+        self._legionella_enabled = legionella_enabled
         # Surplus fit (4.7.0; fleet.py). The power sensor, the draw this
         # heater's own meter showed while its element was on (None until it
         # has been seen running; published and restored), and the timer that
@@ -1370,12 +1376,13 @@ class GenericWaterHeater(
 
         if (
             self._legionella_mode != LEGIONELLA_MODE_OFF
-            and not celsius_system(self.hass)
+            and not self._disinfection_possible()
         ):
-            # No policy runs here (see celsius_system). One restored from
-            # before that was enforced is dropped, and the reconcile below ends
-            # its cycle: left alone it would hold performance until the
-            # give-up bound, with nothing able to complete it.
+            # No policy runs here (see _disinfection_possible). One restored
+            # from before is dropped, and the reconcile below ends its cycle:
+            # left alone it would hold performance until the give-up bound,
+            # with nothing able to complete it. With the legionella sensor
+            # switched off the select is gone too, so nobody could turn it off.
             self._legionella_mode = LEGIONELLA_MODE_OFF
             self._runtime["legionella_mode"] = LEGIONELLA_MODE_OFF
             self._notify_legionella_select()
@@ -1383,7 +1390,11 @@ class GenericWaterHeater(
         # A restart restores current_operation and re-runs control at the end of
         # this method, so a stale PERFORMANCE would re-arm before anything could
         # stop it. Reconcile the two restored facts against each other first.
-        if self._disinfecting and self._legionella_mode == LEGIONELLA_MODE_OFF:
+        if self._disinfecting and not self._legionella_enabled:
+            # The branch below would end it too, the policy having been forced
+            # Off above; this one says why.
+            self._end_disinfection("sensor disabled")
+        elif self._disinfecting and self._legionella_mode == LEGIONELLA_MODE_OFF:
             self._end_disinfection("policy was off at restart")
         elif (
             not self._disinfecting

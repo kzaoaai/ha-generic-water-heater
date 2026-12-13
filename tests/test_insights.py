@@ -248,7 +248,10 @@ async def test_ready_at_follows_a_disinfection_cycle_starting_and_ending(hass, w
     """A cycle heads for 60 C whatever the target is; Ready At kept the target."""
     with freeze_time(TRIGGER) as frozen:
         _meter(hass, "0")
-        await _setup(hass, power_sensor=METER, target_temp=50.0)
+        # The policy runs only beside the legionella sensor (wh-31).
+        await _setup(
+            hass, power_sensor=METER, target_temp=50.0, enable_legionella_sensor=True
+        )
         await _learn_a_rate_and_draw(hass, frozen)
         upstairs = entities(hass)["Upstairs"]
         assert hass.states.get(READY).attributes["heading_for"] == 50.0

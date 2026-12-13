@@ -8,6 +8,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import (
     name_heater_entity,
+    remove_switched_off_entities,
     eco_condition_configured,
     CONF_POWER_SENSOR,
     CONF_ENABLE_LEGIONELLA_SENSOR,
@@ -108,6 +109,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 device_identifiers=device_identifiers,
                 device_has_name=device_has_name,
             )
+        )
+    else:
+        # Gone with the sensor (wh-31); the heater drops the policy itself.
+        remove_switched_off_entities(
+            hass, entry.entry_id, "select", [f"{DOMAIN}_{entry.entry_id}_legionella_select"]
         )
 
     if entities:

@@ -24,16 +24,29 @@ from .water_heater_const import (
 class DisinfectionMixin:
     """Disinfection (legionella) cycle logic for GenericWaterHeater."""
 
+    def _disinfection_possible(self) -> bool:
+        """Whether a disinfection policy can run on this heater at all.
+
+        Not on a Fahrenheit system (see celsius_system), and not with the
+        legionella sensor switched off (wh-31): that sensor is what judges a
+        hold, so no cycle could complete, and the policy select exists only
+        beside it, so nothing could turn a restored policy off either. A cycle
+        left running held performance until the 3-day give-up.
+        """
+        return celsius_system(self.hass) and self._legionella_enabled
+
     async def async_set_legionella_mode(self, mode: str, source: str) -> None:
         """Set the disinfection policy for this tank."""
         if mode not in LEGIONELLA_MODES:
             return
-        if mode != LEGIONELLA_MODE_OFF and not celsius_system(self.hass):
+        if mode != LEGIONELLA_MODE_OFF and not self._disinfection_possible():
             # Nothing could complete the cycle: the sensor that judges a hold
-            # is inert here (see celsius_system), so a one-shot would hold the
-            # element on in performance until the give-up bound, days later.
+            # is inert or switched off (see _disinfection_possible), so a
+            # one-shot would hold the element on in performance until the
+            # give-up bound, days later.
             _LOGGER.warning(
-                "%s: disinfection works in Celsius only; the policy stays off",
+                "%s: disinfection needs a Celsius system and the legionella "
+                "sensor; the policy stays off",
                 self.name,
             )
             # The select wrote its choice to runtime before asking.
@@ -258,7 +271,7 @@ class DisinfectionMixin:
         refused = (
             mode != LEGIONELLA_MODE_OFF
             and self.hass is not None
-            and not celsius_system(self.hass)
+            and not self._disinfection_possible()
         )
         if refused:
             mode = LEGIONELLA_MODE_OFF
