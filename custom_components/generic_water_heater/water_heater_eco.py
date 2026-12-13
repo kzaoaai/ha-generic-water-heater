@@ -2,7 +2,7 @@
 from datetime import timedelta
 from homeassistant.components import persistent_notification
 from homeassistant.components.water_heater import STATE_PERFORMANCE, STATE_ELECTRIC
-from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, callback
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers.event import TrackTemplateResult, async_call_later
@@ -444,15 +444,9 @@ class SmartEcoMixin:
             return
 
         satisfied = (
-            self.hvac_action == "idle"
-            and self._current_operation in (STATE_ELECTRIC, STATE_PERFORMANCE)
-            # A shed is NOT a satisfied tank. hvac_action only reads "off" when
-            # the OPERATION MODE is off, and a shed deliberately leaves the mode
-            # alone and forces only the switch -- so a shed reads exactly like a
-            # tank that reached target. Without this, the load balancer ends the
-            # bypass on the owner's behalf. (An earlier comment here claimed a
-            # shed drives hvac_action to off. It does not.)
-            and not self._load_shed
+            # A shed is NOT a satisfied tank (_tank_satisfied says why), and
+            # neither is an ON still waiting on min_off or the stagger.
+            self._tank_satisfied()
             # Never hand eco back while a cycle it was bypassed FOR is still
             # outstanding. PERFORMANCE pins hvac_action to heating so this
             # rarely decides anything, but a cycle running in ELECTRIC reaches it.
@@ -516,12 +510,7 @@ class SmartEcoMixin:
         self._smart_eco_resume_timer = None
         if self._smart_eco_mode != SMART_ECO_MODE_OFF_UNTIL_TARGET:
             return
-        if (
-            self.hvac_action == "idle"
-            and self._current_operation in (STATE_ELECTRIC, STATE_PERFORMANCE)
-            and not self._load_shed
-            and not self._disinfecting
-        ):
+        if self._tank_satisfied() and not self._disinfecting:
             await self._async_restore_previous_eco_mode("target reached")
             return
         self._async_check_off_until_target()
@@ -534,13 +523,56 @@ class SmartEcoMixin:
         )
         await self.async_set_smart_eco_mode(previous, source="off_until_target")
 
+    def _tank_satisfied(self) -> bool:
+        """The tank has what it was heated for, as far as control can tell.
+
+        Used by the two bypasses that end on a satisfied tank: a person's ON
+        (manual_on_wait_idle) and "Off until target reached". Both used to
+        take hvac_action == "idle" for it, and idle only means the relay does
+        not read on (wh-26). An ON that min_off_duration or the fleet stagger
+        is still holding back, or one sent to a relay that is off the network,
+        read as a tank at target: after 60 s the bypass ended, the eco gate
+        parked the tank again and the ON was dropped, with nobody told. So
+        satisfied is: control has stopped asking for heat
+        (_last_commanded_switch_state is not ON, no deferred ON, no fleet
+        hold) and the relay reads off.
+
+        A shed is NOT a satisfied tank. hvac_action only reads "off" when the
+        OPERATION MODE is off, and a shed deliberately leaves the mode alone
+        and forces only the switch -- so a shed reads exactly like a tank that
+        reached target. Without this, the load balancer ends the bypass on the
+        owner's behalf. Nor is a tank with no reading, or one the failsafe or
+        the stale-reading hold keeps off: nothing says it got there. Those two
+        guards (_temperature_lost, _current_temperature None) are not pinned
+        by a test. A lost reading stops the passes that would arm the timer;
+        the reachable case is a stale-reading hold under "Off until target"
+        while the stuck number keeps arriving, and it is not staged.
+
+        Deliberately not a comparison with the target. A tank inside its
+        hysteresis band is one control has decided not to heat, as before; a
+        comparison would keep the bypass, and Smart Eco off, until the tank
+        cooled and was heated again.
+        """
+        if self._current_operation not in (STATE_ELECTRIC, STATE_PERFORMANCE):
+            return False
+        if self._load_shed or self._temperature_lost or self._current_temperature is None:
+            return False
+        if (
+            self._last_commanded_switch_state == STATE_ON
+            or self._pending_switch_state == STATE_ON
+            or self._fleet_hold_reason is not None
+        ):
+            return False
+        heater = self.hass.states.get(self.heater_entity_id)
+        return heater is not None and heater.state == STATE_OFF
+
     def _async_check_manual_on_resume(self) -> None:
         """Resume Smart Eco after manual ON once target has been satisfied for 60s."""
         if self._smart_eco_pause_reason != "manual_on_wait_idle" or self._smart_eco_mode != SMART_ECO_MODE_AUTO_RESUME:
             return
 
         now = dt_util.utcnow()
-        if self.hvac_action == "idle" and self._current_operation in (STATE_ELECTRIC, STATE_PERFORMANCE):
+        if self._tank_satisfied():
             if self._smart_eco_idle_since is None:
                 self._smart_eco_idle_since = now
                 if self._smart_eco_resume_timer is not None:
@@ -560,7 +592,7 @@ class SmartEcoMixin:
         if self._smart_eco_pause_reason != "manual_on_wait_idle" or self._smart_eco_mode != SMART_ECO_MODE_AUTO_RESUME:
             return
 
-        if self.hvac_action == "idle" and self._current_operation in (STATE_ELECTRIC, STATE_PERFORMANCE):
+        if self._tank_satisfied():
             self._debug_log("manual ON override satisfied; resuming Smart Eco policy")
             self._clear_smart_eco_pause_state()
             self._update_smart_eco_state()
