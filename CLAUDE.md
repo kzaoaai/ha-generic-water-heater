@@ -513,7 +513,11 @@ off the reading is spent until a definite one arrives, and while a ride is open 
 again at the top of every control pass (`_eco_holds_refresh`), because the eco condition is cached:
 three reviews found a stale condition letting a control pass switch an off element on (a draw
 during a ride, a relay back from unavailable, a switch entity re-added with no old state), each
-through a different gap in a relay-flip hook, so the read moved to where the heat is decided.
+through a different gap in a relay-flip hook, so the read moved to where the heat is decided. The
+ride is also spent at every switch event that does not read on (`_async_switch_changed`): our own
+OFF echo starts no control pass, and a utility hold carried across that OFF counted time the
+utility was not seen (fifth review). With that spend in place no test pins the control-pass read;
+it stays as the guarantee that does not depend on which events arrive.
 Only a reading seen since the load is kept (a restart rides through nothing). Memory is keyed by
 (entity, active state): one power-source sensor can be both surplus and utility. A ridden utility
 keeps a hold already earned and earns none. A definite "off" right after a ride is not the surplus

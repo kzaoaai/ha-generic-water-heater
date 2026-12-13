@@ -528,6 +528,14 @@ class SwitchControlMixin:
         old_state = event.data.get("old_state")
         new_state = event.data.get("new_state")
         _LOGGER.debug("New switch state = %s", new_state)
+        if new_state is None or new_state.state != STATE_ON:
+            # wh-12: spend an open ride the moment the relay stops reading on.
+            # The control pass reads the inputs too, which is what keeps a ride
+            # from starting heat; this keeps a utility hold from being carried
+            # across an OFF no control pass followed (our own echo starts none),
+            # so a utility back from a dropout counts from its return (fifth
+            # review).
+            self._eco_holds_refresh()
         if new_state is None or new_state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             if new_state is None:
                 # Removed, not dropped: nothing will bring it back.
@@ -920,6 +928,9 @@ class SwitchControlMixin:
         # wh-12: while a ride-through is open the eco condition is read again
         # here, so "a ride never starts heat" holds by construction: the cached
         # condition went stale at a relay flip four review rounds in a row.
+        # Not pinned: the spend in `_async_switch_changed` covers every repro
+        # the reviews found, and removing this call leaves the suite green.
+        # Kept as the guarantee that does not depend on which events arrive.
         self._eco_holds_refresh()
         _LOGGER.debug(
             "%s: control_heating start -> operation=%s, current_temperature=%s, target=%s, cold_tolerance=%s, hot_tolerance=%s",
