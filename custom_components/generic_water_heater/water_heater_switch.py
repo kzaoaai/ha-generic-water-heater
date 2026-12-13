@@ -22,6 +22,7 @@ from .reading_health import moved
 from .temperature_filter import finite
 from .water_heater_const import (
     OWN_ECHO_WINDOW,
+    OFF_CHECK_AFTER,
     OUTAGE_REPAIR_AFTER,
     FAILSAFE_WARN_AFTER,
     FIRST_READING_WITHIN,
@@ -47,6 +48,11 @@ class SwitchControlMixin:
         notification -- so releasing the shed resumes what the user had.
         """
         if self._load_shed:
+            # Asked again: the balancer still sees the load. Run control, which
+            # re-sends the OFF if the relay still reads on (wh-2). Returning
+            # here left a dropped OFF in place for as long as the shed lasted.
+            self._debug_log("load shed: asked again, re-asserting")
+            await self._async_control_heating()
             return
 
         _LOGGER.debug("%s: load shed requested", self.name)
@@ -1312,3 +1318,45 @@ class SwitchControlMixin:
             HA_DOMAIN, SERVICE_TURN_OFF, data, context=self._context
         )
         self._debug_log("service call completed: turn_off entity_id=%s", self.heater_entity_id)
+        self._arm_off_check()
+
+    @callback
+    def _arm_off_check(self) -> None:
+        """Look once, OFF_CHECK_AFTER from now, that the OFF just sent took.
+
+        The call above does not block, so a failure is only logged in a
+        background task, and a relay that drops the command and keeps reading
+        on sends no event. Every forced OFF (the failsafe, a shed, an eco park)
+        relied on some later event to run control again, and when the tank
+        sensor is the thing that went, none comes: the element ran on its own
+        thermostat. The echo record expiring fires nothing either.
+        """
+        if self._off_check_timer is not None:
+            self._off_check_timer()
+        self._off_check_timer = async_call_later(
+            self.hass, OFF_CHECK_AFTER, self._async_off_check
+        )
+
+    async def _async_off_check(self, _now) -> None:
+        """Run control again if the relay still reads on against an OFF.
+
+        Only while OFF is still the intent: a person who switched it on at the
+        wall since is an override, already handled. A relay that cannot be
+        read is left to the return-from-unavailable path, which runs control.
+        The control pass re-sends the OFF if it still wants one, and that send
+        arms the next check, so a relay that keeps refusing is asked every
+        OFF_CHECK_AFTER, never faster.
+        """
+        self._off_check_timer = None
+        if self.hass is None or self._last_commanded_switch_state != STATE_OFF:
+            return
+        heater = self.hass.states.get(self.heater_entity_id)
+        if heater is None or heater.state != STATE_ON:
+            return
+        _LOGGER.warning(
+            "%s: %s still reads on %d s after it was switched off; sending it again",
+            self.name,
+            self.heater_entity_id,
+            int(OFF_CHECK_AFTER.total_seconds()),
+        )
+        await self._async_control_heating()

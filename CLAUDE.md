@@ -389,10 +389,19 @@ that, and is not done.
 
 Manual-override detection in `_async_switch_changed` skips, in order: the startup window; stale
 events (a later state already landed); our own commands reporting back (`_commands_in_flight`,
-consumed within `OWN_ECHO_WINDOW`, 30 s — then control re-asserts intent); a switch returning from
-unavailable. The echo record **must expire**: without it, a lost OFF followed by a wall OFF later
-reads as our echo and the element comes back on, making OFF unreachable. Two genuine flips 50 ms
-apart still count as a person — nothing distinguishes a fast replay from a hand.
+consumed within `OWN_ECHO_WINDOW`, 30 s); a switch returning from unavailable. The echo record
+**must expire**: without it, a lost OFF followed by a wall OFF later reads as our echo and the
+element comes back on, making OFF unreachable. Its expiry fires nothing: until 2026-12-13 this note
+said control re-asserts intent then, and nothing did (wh-2). Two genuine flips 50 ms apart still
+count as a person — nothing distinguishes a fast replay from a hand.
+
+An OFF that is sent is checked once, `OFF_CHECK_AFTER` (30 s) later (`_arm_off_check`, wh-2): if
+OFF is still the intent and the relay still reads on, a warning is logged and control runs again,
+which re-sends it and arms the next check. Before, a relay that dropped an OFF and kept reading on
+sent no event, and when the tank sensor was what went (the failsafe), nothing else came either: the
+element ran on its own thermostat. A shed asked for again runs control too, instead of returning.
+With `min_on_duration` over 30 s a re-sent normal OFF waits for it (the clock counts from the first
+OFF); forced OFFs (shed, failsafe) skip it as before.
 
 A switch returning from unavailable is not a person, but it **does re-run control** (4.6.1): a
 command sent while it was unreachable is dropped (Home Assistant skips unavailable entities) and a

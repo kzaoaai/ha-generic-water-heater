@@ -531,6 +531,8 @@ class GenericWaterHeater(
         self._commands_in_flight: list[tuple[str, datetime]] = []
         self._last_switch_change_time = None
         self._cooldown_timer = None
+        # One-shot check that an OFF sent to the relay took (wh-2).
+        self._off_check_timer = None
         self._pending_switch_state = None
         self._last_debug_hvac_action = None
         # Fleet-wide switch-on staggering. Every instance funnels through
@@ -1454,9 +1456,11 @@ class GenericWaterHeater(
             self._manual_performance_timer,
             self._stale_reading_timer,
             self._surplus_fit_timer,
+            self._off_check_timer,
         ):
             if cancel_timer is not None:
                 cancel_timer()
+        self._off_check_timer = None
         self._surplus_fit_timer = None
         self._stale_reading_timer = None
         self._manual_performance_timer = None

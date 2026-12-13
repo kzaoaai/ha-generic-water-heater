@@ -28,6 +28,12 @@ STARTUP_GRACE = timedelta(minutes=3)
 # reported an OFF 11 s after it was sent on 2026-10-02; this leaves headroom
 # without letting a stale entry swallow a person's flip much later.
 OWN_ECHO_WINDOW = timedelta(seconds=30)
+# An OFF sent to the relay is checked once this long after it went out
+# (wh-2). Nothing else looks: a relay that drops the command and keeps reading
+# on sends no event, and a sensor that has gone sends none either, so the
+# element ran on its own thermostat. Matches the echo window, the longest a
+# relay here has taken to report back.
+OFF_CHECK_AFTER = timedelta(seconds=30)
 
 # The surplus boost's anti-cycling bound. A surplus detector that judges
 # "surplus" from the battery sees the heater's own draw: when the element needs
