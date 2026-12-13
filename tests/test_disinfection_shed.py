@@ -98,3 +98,20 @@ async def test_the_minutes_survive_a_reload(hass, world):  # noqa: F811
         await hass.config_entries.async_reload(upstairs.entry_id)
         await hass.async_block_till_done()
         assert hass.states.get(UPSTAIRS).attributes["disinfection_shed_minutes"] == 20
+
+
+async def test_a_shed_running_through_a_reload_keeps_its_minutes(hass, world):  # noqa: F811
+    """The published minutes are banked at a release only; the running shed
+    is carried in the stored copy, so an options save inside a long shed
+    does not lose it (final review: 121 minutes read back as 1)."""
+    with freeze_time(TRIGGER) as frozen:
+        upstairs, _ = await setup_with_policy(hass)
+        await report_risk(hass, upstairs, "Elevated")
+        await choose(hass, "Once (eco)")
+        await shed(hass, UPSTAIRS)
+        frozen.tick(timedelta(minutes=120))
+        await hass.config_entries.async_reload(upstairs.entry_id)
+        await hass.async_block_till_done()
+        frozen.tick(timedelta(minutes=1))
+        await release(hass, UPSTAIRS)
+        assert hass.states.get(UPSTAIRS).attributes["disinfection_shed_minutes"] == 121

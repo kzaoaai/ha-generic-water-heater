@@ -338,6 +338,9 @@ class HeaterStoredData(ExtraStoredData):
     reading_sensor: str | None = None
     watch_value: float | None = None
     watch_heated_s: float = 0.0
+    # x-27: the cycle's shed time with a running shed included. It moves with
+    # the clock, so it is carried here, never published.
+    cycle_shed_s: float | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -347,6 +350,7 @@ class HeaterStoredData(ExtraStoredData):
             "reading_sensor": self.reading_sensor,
             "watch_value": self.watch_value,
             "watch_heated_s": self.watch_heated_s,
+            "cycle_shed_s": self.cycle_shed_s,
         }
 
     @classmethod
@@ -363,6 +367,7 @@ class HeaterStoredData(ExtraStoredData):
             reading_sensor if isinstance(reading_sensor, str) else None,
             _number(data.get("watch_value")),
             _number(data.get("watch_heated_s")) or 0.0,
+            _number(data.get("cycle_shed_s")),
         )
 
 
@@ -644,6 +649,7 @@ class GenericWaterHeater(
             self.sensor_entity_id,
             self._heating_watch.baseline,
             self._heating_watch.heated_for(now).total_seconds(),
+            self._cycle_shed_total_seconds() if self._disinfecting else None,
         )
 
     @callback
@@ -1262,8 +1268,15 @@ class GenericWaterHeater(
                 self._load_shed = True
                 self._debug_log("load shed: restored from before the reload/restart")
             if self._disinfecting:
+                # The stored copy has a running shed in it, to the second; the
+                # published minutes are banked at a release only, so a reload
+                # inside a long shed lost it (final review). Downtime is not
+                # counted either way.
+                carried = stored.cycle_shed_s if stored is not None else None
                 banked = old_state.attributes.get("disinfection_shed_minutes")
-                if isinstance(banked, (int, float)) and 0 <= banked < 1e6:
+                if carried is not None and 0 <= carried < 1e8:
+                    self._cycle_shed_seconds = carried
+                elif isinstance(banked, (int, float)) and 0 <= banked < 1e6:
                     self._cycle_shed_seconds = float(banked) * 60
                 self._note_shed_changed()
 

@@ -451,7 +451,8 @@ moment it began.
 A shed during a cycle raises nothing at the time (the load balancer sheds a tank many times a day
 on a generator); the cycle banks its shed minutes (`_note_shed_changed`, published as
 `disinfection_shed_minutes`, changed only at a release) and the give-up repair names them (x-27,
-the owner's choice 2026-12-13).
+the owner's choice 2026-12-13). A shed running at a reload or stop is carried to the second in the
+stored copy (`HeaterStoredData.cycle_shed_s`), which a restore prefers; downtime is not counted.
 
 There is deliberately no service or button that records a disinfection by hand. It would reset
 the risk clock with no heat behind it, which is the false "safe" this model refuses everywhere

@@ -395,12 +395,15 @@ class DisinfectionMixin:
             self._cycle_shed_seconds += max(0.0, (now - self._cycle_shed_since).total_seconds())
             self._cycle_shed_since = None
 
-    def _cycle_shed_minutes(self) -> int:
-        """Minutes this cycle has been shed, the running shed included."""
+    def _cycle_shed_total_seconds(self) -> float:
+        """Seconds this cycle has been shed, the running shed included."""
         seconds = self._cycle_shed_seconds
         if self._cycle_shed_since is not None:
             seconds += max(0.0, (dt_util.utcnow() - self._cycle_shed_since).total_seconds())
-        return int(seconds // 60)
+        return seconds
+
+    def _cycle_shed_minutes(self) -> int:
+        return int(self._cycle_shed_total_seconds() // 60)
 
     @callback
     def _async_handle_legionella_risk(self, _risk) -> None:
