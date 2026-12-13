@@ -158,6 +158,8 @@ class DisinfectionMixin:
         self._clear_issue(ISSUE_DISINFECTION_GAVE_UP)
         self._disinfection_prior_mode = prior
         self._disinfection_started_at = dt_util.utcnow().isoformat()
+        # Zeroed by _end_disinfection; a shed already running starts counting now.
+        self._note_shed_changed()
         self._current_operation = STATE_PERFORMANCE
         # Carry the request across the nightly eco gap: the eco gate parks the
         # mode at OFF and restores this value when the condition returns.
@@ -224,6 +226,8 @@ class DisinfectionMixin:
         self._disinfecting = False
         self._disinfection_prior_mode = None
         self._disinfection_started_at = None
+        self._cycle_shed_seconds = 0.0
+        self._cycle_shed_since = None
 
         if self._current_operation == STATE_PERFORMANCE:
             self._current_operation = prior
@@ -323,6 +327,7 @@ class DisinfectionMixin:
             return False
 
         progress = self._runtime.get("legionella_hold_progress_minutes")
+        shed = self._cycle_shed_minutes()
         if self._load_shed:
             blocked_by = (
                 "The load balancer is currently shedding this tank, which may be "
@@ -333,10 +338,24 @@ class DisinfectionMixin:
                 "Smart Eco is gating it -- choose Once to push a cycle through "
                 "without waiting for the eco condition."
             )
+        elif shed:
+            blocked_by = (
+                "Nothing is blocking it right now. If those sheds were what kept it "
+                "short, the next cycle may get there; if not, the element most "
+                "likely cannot reach 60 °C at this tank's sensor."
+            )
         else:
             blocked_by = (
                 "Nothing is blocking it right now, so the element most likely "
                 "cannot reach 60 °C at this tank's sensor."
+            )
+        if shed:
+            # x-27: a shed mid-cycle reports nothing at the time (the load
+            # balancer sheds a tank many times a day on a generator), so the
+            # give-up says how much of the cycle it took.
+            blocked_by = (
+                f"The load balancer shed this tank for {shed} minutes of the "
+                f"cycle. {blocked_by}"
             )
         self._end_disinfection("no disinfection reached in time")
         if self._legionella_mode in LEGIONELLA_ONE_SHOT_MODES:
@@ -365,6 +384,23 @@ class DisinfectionMixin:
             blocked_by=blocked_by,
         )
         return True
+
+    def _note_shed_changed(self) -> None:
+        """Bank the time a running cycle spends shed (x-27)."""
+        now = dt_util.utcnow()
+        if self._disinfecting and self._load_shed:
+            if self._cycle_shed_since is None:
+                self._cycle_shed_since = now
+        elif self._cycle_shed_since is not None:
+            self._cycle_shed_seconds += max(0.0, (now - self._cycle_shed_since).total_seconds())
+            self._cycle_shed_since = None
+
+    def _cycle_shed_minutes(self) -> int:
+        """Minutes this cycle has been shed, the running shed included."""
+        seconds = self._cycle_shed_seconds
+        if self._cycle_shed_since is not None:
+            seconds += max(0.0, (dt_util.utcnow() - self._cycle_shed_since).total_seconds())
+        return int(seconds // 60)
 
     @callback
     def _async_handle_legionella_risk(self, _risk) -> None:

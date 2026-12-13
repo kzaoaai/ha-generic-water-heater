@@ -590,6 +590,9 @@ class GenericWaterHeater(
         self._announced_goal: float | None = None
         self._disinfection_prior_mode: str | None = None
         self._disinfection_started_at: str | None = None
+        # x-27: time the running cycle has spent shed, banked at each release.
+        self._cycle_shed_seconds = 0.0
+        self._cycle_shed_since: datetime | None = None
         # After a standing policy gives up: no new cycle before this time.
         self._disinfection_retry_after: str | None = None
         # What OFF_UNTIL_TARGET reverts to, and when it started -- the second
@@ -678,6 +681,10 @@ class GenericWaterHeater(
             "legionella_mode": self._legionella_mode,
             "disinfection_active": self._disinfecting,
             "disinfection_started_at": self._disinfection_started_at,
+            # Banked at each release, so it changes with a shed, not the clock.
+            "disinfection_shed_minutes": (
+                int(self._cycle_shed_seconds // 60) if self._disinfecting else None
+            ),
             "disinfection_retry_after": self._disinfection_retry_after,
             "disinfection_return_mode": self._disinfection_prior_mode,
             "smart_eco_previous_mode": self._smart_eco_previous_mode,
@@ -1254,6 +1261,11 @@ class GenericWaterHeater(
             if old_state.attributes.get("load_shed") is True:
                 self._load_shed = True
                 self._debug_log("load shed: restored from before the reload/restart")
+            if self._disinfecting:
+                banked = old_state.attributes.get("disinfection_shed_minutes")
+                if isinstance(banked, (int, float)) and 0 <= banked < 1e6:
+                    self._cycle_shed_seconds = float(banked) * 60
+                self._note_shed_changed()
 
             # A short-boost lockout runs its 30 minutes whatever happens in
             # between; a restart inside it used to let the boost start at once.

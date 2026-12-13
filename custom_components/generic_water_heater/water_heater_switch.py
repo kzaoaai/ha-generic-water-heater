@@ -58,6 +58,7 @@ class SwitchControlMixin:
         _LOGGER.debug("%s: load shed requested", self.name)
         self._debug_log("load shed: engaged (mode=%s)", self._current_operation)
         self._load_shed = True
+        self._note_shed_changed()
         await self._async_control_heating()
         self.async_write_ha_state()
 
@@ -69,6 +70,7 @@ class SwitchControlMixin:
         _LOGGER.debug("%s: load shed released", self.name)
         self._debug_log("load shed: released (mode=%s)", self._current_operation)
         self._load_shed = False
+        self._note_shed_changed()
         await self._async_control_heating()
         self.async_write_ha_state()
 
@@ -86,6 +88,7 @@ class SwitchControlMixin:
         _LOGGER.debug("%s: load shed cleared by %s", self.name, source)
         self._debug_log("load shed: cleared by %s (human intent wins)", source)
         self._load_shed = False
+        self._note_shed_changed()
         return True
 
     def _issue_id(self, kind: str) -> str:

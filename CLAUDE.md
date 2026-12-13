@@ -448,6 +448,11 @@ stored state; only the select labels changed. So completion is "a hold completed
 (`_cycle_completed_since_start`); reading "risk is Low" would end a cycle started on a Low tank the
 moment it began.
 
+A shed during a cycle raises nothing at the time (the load balancer sheds a tank many times a day
+on a generator); the cycle banks its shed minutes (`_note_shed_changed`, published as
+`disinfection_shed_minutes`, changed only at a release) and the give-up repair names them (x-27,
+the owner's choice 2026-12-13).
+
 There is deliberately no service or button that records a disinfection by hand. It would reset
 the risk clock with no heat behind it, which is the false "safe" this model refuses everywhere
 else. The manual reset is a real cycle: choose `Once`. (Asked for and declined 2026-11-14.)
