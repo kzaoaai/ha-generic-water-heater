@@ -470,8 +470,8 @@ class GenericWaterHeater(
         self._eco_dropout = timedelta(seconds=max(0.0, float(eco_dropout_seconds)))
         # The last definite reading of each eco input, and since when it has
         # had none. Empty at load: a restart or a reload rides through nothing.
-        self._eco_input_last: dict[str, bool] = {}
-        self._eco_input_missing_since: dict[str, datetime] = {}
+        self._eco_input_last: dict[tuple[str, str], bool] = {}
+        self._eco_input_missing_since: dict[tuple[str, str], datetime] = {}
         self._utility_active_since: datetime | None = None
         self._eco_hold_timer = None
         self._eco_template_met = False

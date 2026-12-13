@@ -57,15 +57,23 @@ async def test_a_utility_flip_shorter_than_the_hold_starts_nothing(hass, world):
         assert switch_on(hass)
 
 
-async def test_a_utility_already_on_at_load_counts_at_once(hass, world):  # noqa: F811
-    """A reload or a restart must not park a tank heating on the utility."""
-    with freeze_time(TRIGGER):
+async def test_a_utility_carrying_a_heating_tank_counts_at_once_after_a_reload(hass, world):  # noqa: F811
+    """A reload must not park a tank heating on the utility.
+
+    Trusted only because the relay reads on: with it off, the hold runs
+    (`test_eco_input_holds_review.py`, a reload inside a hold).
+    """
+    with freeze_time(TRIGGER) as frozen:
         entry = await setup_inputs(
             hass, surplus=False, source="Utility", utility_hold_seconds=45
         )
+        assert not switch_on(hass)
+        await tick(hass, frozen, 46)
         assert switch_on(hass)
         await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
+        assert switch_on(hass)
+        await tick(hass, frozen, 1)
         assert switch_on(hass)
 
 

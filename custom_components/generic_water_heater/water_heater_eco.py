@@ -197,16 +197,24 @@ class SmartEcoMixin:
         surplus_was_heating = self._surplus_heating_now()
         was_surplus = self._surplus_active
         now = dt_util.utcnow()
+        # Taken before the read: a ride-through ends when a definite reading
+        # arrives, and an "off" after one is how a delay-based sensor comes
+        # back from a reload, not the surplus leaving (no lockout, as at 0).
+        riding = (self._surplus_entity, self._surplus_state) in self._eco_input_missing_since
+        utility_key = (self._utility_entity, self._utility_state)
+        utility_unseen = utility_key not in self._eco_input_last
         self._surplus_active = self._eco_input_reading(
             self._surplus_entity, self._surplus_state, now
         )
         if self._surplus_active:
             # Seen again: nothing is carried any more (_surplus_for_boost).
             self._carried_surplus = False
+        utility = self._eco_input_reading(self._utility_entity, self._utility_state, now)
         self._utility_active = self._utility_held(
-            self._eco_input_reading(self._utility_entity, self._utility_state, now),
-            first_read,
-            now,
+            utility,
+            ridden=utility_key in self._eco_input_missing_since,
+            trust=(utility_unseen or self._startup_grace_active) and self._relay_reads_on(),
+            now=now,
         )
         self._arm_eco_hold_timer(now)
         if self._surplus_active != was_surplus:
@@ -215,7 +223,8 @@ class SmartEcoMixin:
                 surplus_was_heating,
                 seen=not first_read and not self._startup_grace_active,
                 left=surplus is not None
-                and surplus.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN),
+                and surplus.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+                and not riding,
             )
 
     def _eco_input_reading(self, entity_id: str | None, active_state: str, now) -> bool:
@@ -231,34 +240,48 @@ class SmartEcoMixin:
         """
         if entity_id is None:
             return False
+        # Keyed by the active state too: one power-source sensor can be both
+        # the surplus ("Solar") and the utility ("Utility").
+        key = (entity_id, active_state)
         state = self.hass.states.get(entity_id)
         if state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             active = self._entity_active(entity_id, active_state)
-            self._eco_input_last[entity_id] = active
-            self._eco_input_missing_since.pop(entity_id, None)
+            self._eco_input_last[key] = active
+            self._eco_input_missing_since.pop(key, None)
             return active
-        if self._eco_dropout <= timedelta(0) or not self._eco_input_last.get(entity_id):
+        if self._eco_dropout <= timedelta(0) or not self._eco_input_last.get(key):
             return False
         since = self._eco_input_missing_since.setdefault(
-            entity_id, state.last_changed if state is not None else now
+            key, state.last_changed if state is not None else now
         )
         return now - since < self._eco_dropout
 
-    def _utility_held(self, reading: bool, first_read: bool, now) -> bool:
+    def _utility_held(self, reading: bool, *, ridden: bool, trust: bool, now) -> bool:
         """Whether the utility has read active for `utility_hold_seconds` (wh-12).
 
         Only the rise is delayed: a utility that stops reading active stops
-        counting at once. The first read after a load trusts what it finds, as
-        the startup grace trusts a true condition: with the utility already on
-        before a restart or a reload, waiting out the hold would park a tank
-        that was heating and start it again, a relay operation for nothing.
+        counting at once. `trust` (the first definite reading since the load,
+        or any inside the startup grace, AND the relay reading on) counts it at
+        once: a restart or a reload with the utility carrying a heating tank
+        would otherwise park it and start it again. It can keep an element on,
+        never switch one on, like `_carry_in_force`. A ridden-through reading
+        (`ridden`) keeps an allowance already earned and earns none: the hold
+        asks for the utility seen active, not remembered.
         """
         if not reading:
             self._utility_active_since = None
             return False
+        if ridden:
+            if not self._utility_active:
+                self._utility_active_since = None
+            return self._utility_active
         if self._utility_active_since is None:
-            self._utility_active_since = now - self._utility_hold if first_read else now
+            self._utility_active_since = now - self._utility_hold if trust else now
         return now - self._utility_active_since >= self._utility_hold
+
+    def _relay_reads_on(self) -> bool:
+        heater = self.hass.states.get(self.heater_entity_id)
+        return heater is not None and heater.state == STATE_ON
 
     def _arm_eco_hold_timer(self, now) -> None:
         """Wake when a utility hold or a dropout hold runs out."""
@@ -270,8 +293,8 @@ class SmartEcoMixin:
         deadlines = []
         if self._utility_active_since is not None and not self._utility_active:
             deadlines.append(self._utility_active_since + self._utility_hold)
-        for entity_id, since in self._eco_input_missing_since.items():
-            if self._eco_input_last.get(entity_id):
+        for key, since in self._eco_input_missing_since.items():
+            if self._eco_input_last.get(key):
                 deadlines.append(since + self._eco_dropout)
         deadlines = [d for d in deadlines if d > now]
         if not deadlines:

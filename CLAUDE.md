@@ -499,14 +499,18 @@ Do not reuse the legacy `eco_entity` / `eco_value` keys: v4 migration turns thos
 
 Two timings soften the entities (wh-12, 2026-12-13; AA chose fields over a checkbox, 0 = off and
 the default). `utility_hold_seconds`: the utility counts only after reading active that long
-(`_utility_held`); leaving it is immediate, and the first read after a load trusts what it finds,
-or a restart with the utility on would park a heating tank and start it again.
-`eco_input_dropout_seconds`: a surplus or utility entity that reads unavailable or unknown keeps
-its last definite reading for that long, counted from when it went (`_eco_input_reading`). Only a
-reading seen since this heater loaded is kept, so a restart rides through nothing and an input
-unavailable at load reads inactive at once; an inactive last reading allows nothing either way.
-One timer (`_eco_hold_timer`) wakes at the next deadline. Neither touches the template term, and a
-ride-through that runs out is not the surplus leaving (no lockout).
+(`_utility_held`); leaving it is immediate. It is counted as held at once only while the relay
+reads on and the reading is the first definite one since the load or comes inside the startup
+grace (`trust`), so it can keep an element on and never switch one on; without that a restart or
+a reload with the utility carrying a heating tank cycled the relay, and with the relay test left
+out a reload inside a hold started heat (review). `eco_input_dropout_seconds`: a surplus or utility
+entity that reads unavailable or unknown keeps its last definite reading for that long, counted
+from when it went (`_eco_input_reading`). Only a reading seen since this heater loaded is kept, so
+a restart rides through nothing; an inactive last reading allows nothing. Memory is keyed by
+(entity, active state), because one power-source sensor can be both surplus and utility. A
+ridden-through utility keeps a hold already earned and earns none. A definite "off" right after a
+ride-through is not the surplus leaving (`riding`, no lockout, as at 0). One timer
+(`_eco_hold_timer`) wakes at the next deadline. The template term is untouched.
 
 The two switches are **views** onto the water heater, which owns and restores their state from
 its own `eco_use_utility` / `surplus_boost_enabled` attributes. They are not RestoreEntity: two
