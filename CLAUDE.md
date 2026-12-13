@@ -505,7 +505,7 @@ it would drop that entry to "no eco condition", where Smart Eco is inert and the
 source, including a battery overnight (`_is_smart_eco_enforcing` needs `_has_eco_condition()`).
 Do not reuse the legacy `eco_entity` / `eco_value` keys: v4 migration turns those into a template.
 
-Two timings soften the entities (wh-12, 2026-12-13; AA chose fields over a checkbox, 0 = off and
+Two timings soften the entities (wh-12, 2026-12-13; the owner chose fields over a checkbox, 0 = off and
 the default; three review rounds). `utility_hold_seconds`: the utility counts only after reading
 active that long (`_utility_held`); leaving it is immediate. A tank already heating on it is
 credited at once, never a cold one: after a reload, at the first read if it is definite and the
