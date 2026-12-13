@@ -636,7 +636,7 @@ hand-written identifier does not survive, and clearing the meter unlinks it by i
 
 **Before 2026.9 an identifier cannot be on two devices**: declaring the meter's would make the
 heater's entities fail to set up. `LINKED_DEVICES_SINCE` gates it (2026.6 still refuses;
-2026.9.4 links; 2026.7-8 untested). The repo's test venv is 2026.10.2, so the link tests run and
+2026.9.4 links; 2026.7-8 untested). The repo's test venv is 2026.10.4, so the link tests run and
 the one test of the pre-2026.9 guard skips; that one needs an older core.
 
 4.3.x used `via_device` ("Connected via") for this, which was not what was wanted. 4.4.0 clears
@@ -690,15 +690,20 @@ deployed but the old behaviour persists, that is the first thing to check, not a
 .venv/bin/python -m pytest -q
 ```
 
-The test venv is Home Assistant 2026.10.2 on Python 3.14. Production has run 2026.11.0 since
-2026-11-05, but on 2026-11-08 no `pytest-homeassistant-custom-component` release supported it
-(the newest, 0.13.375, pins 2026.10.4, and forcing 2026.11.0 under it fails to import: 2026.11
-aliases `httpx` to `httpx2`). 4.6.1 was run on 2026.10.2 and 2026.10.4. Move the venv to 2026.11
-as soon as a release for it exists. Rebuild it with:
+The test venv is Home Assistant 2026.10.4 on Python 3.14 (moved from 2026.10.2 on 2026-12-13;
+the suite passed on both). Production runs **2026.12.2** (seen 2026-12-12; it ran 2026.11.0 from
+2026-11-05 and 2026.11.2 from mid-November). On 2026-12-13 the newest
+`pytest-homeassistant-custom-component` was still 0.13.375 (2026-10-25), which pins 2026.10.4, so
+nothing newer can run this suite. Forcing 2026.12.2 under it fails twice: at import, because
+2026.11+ aliases `httpx` to `httpx2` and the plugin imports `httpx` first (an early-loaded
+`-p` module calling `httpx2._alias.alias_httpx()` gets past that), and then because the plugin
+imports `_clear_logger_overwrites` from core's logger component, which 2026.12 no longer has. So
+the suite proves behaviour on 2026.10.4, two minor releases behind prod. Move the venv as soon as
+a release for 2026.12 exists. Rebuild it with:
 
 ```bash
 uv venv -p 3.14 .venv
-uv pip install -p .venv/bin/python "homeassistant==2026.10.2" "pytest-homeassistant-custom-component==0.13.373"
+uv pip install -p .venv/bin/python "homeassistant==2026.10.4" "pytest-homeassistant-custom-component==0.13.375"
 ```
 
 **Keep it on the core this gets deployed against.** Core behaviour this suite depends on moves
@@ -797,15 +802,20 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 
 ## Open items
 
-- **Surplus fit (4.7.0, written 2026-11-23): released, loaded and configured; no surplus run
-  seen yet.** Released as v4.7.0 on 2026-11-23 and installed on the owner's install the same day
+- **Surplus fit (4.7.0, written 2026-11-23): released, loaded, configured, and seen working on
+  its first day.** Released as v4.7.0 on 2026-11-23 and installed on the owner's install the same day
   (every file checked against the release); loaded at the 2026-11-24 restart with no errors, and
   the surplus power sensor was set on both heaters that morning.
   841 tests pass. A read of the release notes against the code before publishing corrected one
   README sentence (what happens while the sensor has no reading). It does nothing until
   `surplus_power_entity` is set on each heater; on the owner's install both point at the
   inverter integration's `PV Surplus Power` sensor (its 0.3.33). A review of the first day is
-  filed for the evening of 2026-11-24 (the owner's ops follow-up F72); start from its answer.
+  filed for the evening of 2026-11-24 (the owner's ops follow-up F72), closed with this outcome:
+  the excess armed at 11:19 (clipped PV) instead of about 13:20, about 210 minutes of excess
+  followed, downstairs ran 11:57-14:34 (about 157 min) and upstairs about 84 min from 11:58, 3.3
+  and 2.8 kWh on surplus, no errors logged. Not read then: tank temperatures at 17:00, the surplus
+  sensor's levels, and why upstairs also had two 1-minute runs (13:37, 14:08). The 2026-12-13
+  energy review saw no surplus episode in its 24 h window.
   To turn it off, empty that field on each heater. To see on hardware: on a surplus one heater
   starts, the second a minute or more later and only if
   the reading allows; `fleet_hold_reason` and `Waiting for more surplus` on the one waiting;
@@ -923,7 +933,7 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
   `_energy_today_*`, `_element_fault`, `_hot_water_in_use`, `_days_until_disinfection`,
   `_legionella_risk`) and reads the `heading_for` attribute and the heater's `disinfection_active`
   and `surplus_boost_active` attributes. Renaming any of them breaks that card silently.
-- `test_meter_link.py`'s test of the pre-2026.9 guard skips on the 2026.10.2 venv. Run it on an
+- `test_meter_link.py`'s test of the pre-2026.9 guard skips on the 2026.10.4 venv. Run it on an
   older core when touching `LINKED_DEVICES_SINCE`, or drop the guard once no supported core needs it.
 - An external review (2026-11-16) was checked finding by finding: a code trace, a repro test, and a
   second reviewer trying to overturn each verdict. 4.6.5 fixed its two real behaviour bugs. 4.6.6
