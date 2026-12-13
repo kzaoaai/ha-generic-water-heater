@@ -173,3 +173,33 @@ async def test_an_on_the_relay_dropped_is_not_a_satisfied_tank(hass, world):  # 
             == "manual_on_wait_idle"
         )
 
+
+
+async def test_a_stale_on_record_inside_the_band_does_not_hold_the_pause(hass, world):  # noqa: F811
+    """Review of wh-26. Inside the band control sends nothing, so a relay that
+    dropped out and came back off leaves the record at ON while nothing is
+    asked for. The pause has no time bound: it held Smart Eco off until the
+    tank cooled out of the band and heated again on whatever supply was there.
+    """
+    with freeze_time(TRIGGER) as frozen:
+        await setup_both(hass, stagger_seconds=0.0, cold_tolerance=5.0)
+        hass.states.async_set(PV_EXCESS, STATE_ON)
+        await hass.async_block_till_done()
+        hass.states.async_set(PV_EXCESS, STATE_OFF)
+        await hass.async_block_till_done()
+        await hass.services.async_call(
+            "water_heater", "turn_on", {"entity_id": UPSTAIRS}, blocking=True
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_ON, "test premise"
+        for reading in ("58", "58.1"):
+            hass.states.async_set(UPSTAIRS_SENSOR, reading, {"device_class": "temperature"})
+            await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_ON, "test premise: in band"
+        hass.states.async_set(UPSTAIRS_SWITCH, "unavailable")
+        await hass.async_block_till_done()
+        hass.states.async_set(UPSTAIRS_SWITCH, STATE_OFF)
+        await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_OFF, "test premise"
+        await advance(hass, frozen, 61)
+        assert hass.states.get(UPSTAIRS).attributes["smart_eco_pause_reason"] is None

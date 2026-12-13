@@ -1331,6 +1331,8 @@ class SwitchControlMixin:
         sensor is the thing that went, none comes: the element ran on its own
         thermostat. The echo record expiring fires nothing either.
         """
+        if self._removed:
+            return
         if self._off_check_timer is not None:
             self._off_check_timer()
         self._off_check_timer = async_call_later(
@@ -1348,12 +1350,22 @@ class SwitchControlMixin:
         OFF_CHECK_AFTER, never faster.
         """
         self._off_check_timer = None
-        if self.hass is None or self._last_commanded_switch_state != STATE_OFF:
+        if (
+            self.hass is None
+            or self._removed
+            or self._last_commanded_switch_state != STATE_OFF
+        ):
             return
         heater = self.hass.states.get(self.heater_entity_id)
         if heater is None or heater.state != STATE_ON:
+            self._off_check_warned = False
             return
-        _LOGGER.warning(
+        # Once per refusal: a switch that reads on for good (an MQTT switch
+        # with no availability whose device died) is asked every 30 s, and
+        # warned about once, until an OFF is seen to take.
+        log = _LOGGER.debug if self._off_check_warned else _LOGGER.warning
+        self._off_check_warned = True
+        log(
             "%s: %s still reads on %d s after it was switched off; sending it again",
             self.name,
             self.heater_entity_id,

@@ -111,3 +111,17 @@ async def test_the_clock_runs_from_when_the_input_went_missing(hass, world):  # 
         await hass.async_block_till_done()
         await tick(hass, frozen, 6)
         assert issue(hass, KIND, entry) is not None
+
+
+async def test_an_input_missing_at_load_still_waits_its_ten_minutes(hass, world):  # noqa: F811
+    """Review of wh-58: the first look raised it at once, at every reload or start."""
+    with freeze_time(TRIGGER) as frozen:
+        entry = await setup_inputs(hass)
+        hass.states.async_set(PV_EXCESS, STATE_UNAVAILABLE)
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert issue(hass, KIND, entry) is None
+        await tick(hass, frozen, 9)
+        assert issue(hass, KIND, entry) is None
+        await tick(hass, frozen, 2)
+        assert issue(hass, KIND, entry) is not None

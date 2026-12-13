@@ -84,3 +84,20 @@ async def test_switching_it_back_on_brings_the_same_entities_back(hass, world): 
         for entity_id in LEGIONELLA_ENTITIES:
             assert hass.states.get(entity_id) is not None, f"{entity_id} came back renamed"
         assert hass.states.get(SELECT).state == "Off"
+
+
+async def test_a_give_up_repair_goes_with_the_sensor(hass, world):  # noqa: F811
+    """Review of wh-31: it cleared only on a new cycle or a policy change."""
+    from homeassistant.helpers import issue_registry as ir
+
+    from custom_components.generic_water_heater import DOMAIN
+
+    with freeze_time(TRIGGER):
+        upstairs_entry, _ = await setup_with_policy(hass)
+        issue_id = f"disinfection_gave_up_{upstairs_entry.entry_id}"
+        ir.async_create_issue(
+            hass, DOMAIN, issue_id, is_fixable=False,
+            severity=ir.IssueSeverity.WARNING, translation_key="disinfection_gave_up",
+        )
+        await set_sensor(hass, upstairs_entry, False)
+        assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None

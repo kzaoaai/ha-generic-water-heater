@@ -138,3 +138,16 @@ async def test_a_repeated_shed_sends_the_off_again(hass, world):  # noqa: F811
         )
         await hass.async_block_till_done()
         assert relay(hass) == STATE_OFF
+
+
+async def test_a_relay_that_keeps_refusing_is_warned_about_once(hass, world, caplog):  # noqa: F811
+    """Review of wh-2: a switch that reads on for good warned every 30 s."""
+    caplog.set_level(logging.WARNING)
+    with freeze_time(TRIGGER) as frozen:
+        await heating(hass)
+        drop_offs(hass, world)
+        hass.states.async_set(UPSTAIRS_SENSOR, "unavailable")
+        await hass.async_block_till_done()
+        for _ in range(3):
+            await advance(hass, frozen, 30)
+        assert caplog.text.count("still reads on") == 1

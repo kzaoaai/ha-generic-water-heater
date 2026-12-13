@@ -548,7 +548,11 @@ class SmartEcoMixin:
         load raised for an input that is back, or no longer configured.
         """
         self._eco_input_watch_active = True
-        self._eco_input_issue_raised = True
+        # Cleared, not marked as up: marking it up sent an input still missing
+        # at this first look straight down the "up already" branch, and the
+        # repair flashed at every start and reload (review of wh-58).
+        self._clear_issue(ISSUE_ECO_INPUT)
+        self._eco_input_issue_raised = False
         self._check_eco_inputs()
 
     @callback
@@ -631,10 +635,16 @@ class SmartEcoMixin:
             return False
         if self._load_shed or self._temperature_lost or self._current_temperature is None:
             return False
-        if (
-            self._last_commanded_switch_state == STATE_ON
-            or self._pending_switch_state == STATE_ON
-            or self._fleet_hold_reason is not None
+        if self._pending_switch_state == STATE_ON or self._fleet_hold_reason is not None:
+            return False
+        # The commanded state is only a record of the last command. Inside the
+        # hysteresis band control sends nothing, so after a relay dropout that
+        # came back off the record can say ON while nothing is asked for, and
+        # the pause, which has no time bound, outlasted any heat (review of
+        # wh-26). It counts only while control would still heat.
+        if self._last_commanded_switch_state == STATE_ON and (
+            self._current_operation == STATE_PERFORMANCE
+            or self._electric_mode_wants_heating()
         ):
             return False
         heater = self.hass.states.get(self.heater_entity_id)

@@ -537,8 +537,12 @@ class GenericWaterHeater(
         self._commands_in_flight: list[tuple[str, datetime]] = []
         self._last_switch_change_time = None
         self._cooldown_timer = None
-        # One-shot check that an OFF sent to the relay took (wh-2).
+        # One-shot check that an OFF sent to the relay took (wh-2), whether it
+        # has warned for this refusal yet, and whether the entity is gone (a
+        # control pass in flight at a reload can still send, and arm, after).
         self._off_check_timer = None
+        self._off_check_warned = False
+        self._removed = False
         # The eco-input repair (wh-58): its timer, whether the watch has begun
         # (at the end of a start), and whether the repair is up.
         self._eco_input_timer = None
@@ -1403,6 +1407,10 @@ class GenericWaterHeater(
             self._legionella_mode = LEGIONELLA_MODE_OFF
             self._runtime["legionella_mode"] = LEGIONELLA_MODE_OFF
             self._notify_legionella_select()
+        if not self._disinfection_possible():
+            # A give-up repair clears on a new cycle or a policy change, and
+            # neither can happen now: without this it stayed for good.
+            self._clear_issue(ISSUE_DISINFECTION_GAVE_UP)
 
         # A restart restores current_operation and re-runs control at the end of
         # this method, so a stale PERFORMANCE would re-arm before anything could
@@ -1472,6 +1480,7 @@ class GenericWaterHeater(
         A fleet deferral deliberately leaves a retry timer armed, so an entry
         unloading mid-wait would otherwise call back into a removed entity.
         """
+        self._removed = True
         for cancel_timer in (
             self._cooldown_timer,
             self._smart_eco_resume_timer,
