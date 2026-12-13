@@ -564,8 +564,6 @@ class SwitchControlMixin:
             # reconcile pass it triggers below.
             if state_changed and not returned_from_unavailable:
                 self._last_switch_change_time = now
-            if state_changed:
-                self._eco_holds_relay_changed()
             # Manual and externally driven flips energise the same inverter
             # whether or not the fleet ever admitted them.
             if new_state.state == STATE_ON:
@@ -919,6 +917,10 @@ class SwitchControlMixin:
 
     async def _async_control_heating(self):
         """Check if we need to turn heating on or off."""
+        # wh-12: while a ride-through is open the eco condition is read again
+        # here, so "a ride never starts heat" holds by construction: the cached
+        # condition went stale at a relay flip four review rounds in a row.
+        self._eco_holds_refresh()
         _LOGGER.debug(
             "%s: control_heating start -> operation=%s, current_temperature=%s, target=%s, cold_tolerance=%s, hot_tolerance=%s",
             self.name,

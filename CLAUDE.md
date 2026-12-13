@@ -500,8 +500,8 @@ Do not reuse the legacy `eco_entity` / `eco_value` keys: v4 migration turns thos
 Two timings soften the entities (wh-12, 2026-12-13; AA chose fields over a checkbox, 0 = off and
 the default; three review rounds). `utility_hold_seconds`: the utility counts only after reading
 active that long (`_utility_held`); leaving it is immediate. A tank already heating on it is
-credited at once, never a cold one: after a reload, at the first definite reading if the relay
-reads on (`trust`); after a real start, once, as the grace ends, if the relay reads on then
+credited at once, never a cold one: after a reload, at the first read if it is definite and the
+relay reads on (`trust`; a utility first read later is not credited); after a real start, once, as the grace ends, if the relay reads on then
 (`_async_startup_grace_expired`). Not during the grace: relays replay on and off as they reconnect,
 and a credit given at a replayed ON lifted a park the grace then kept lifted. Without the credit a
 hold longer than the grace parked a heating tank and started it again at every restart; credited
@@ -509,14 +509,17 @@ at the first read with no relay test, a reload inside a hold started heat.
 `eco_input_dropout_seconds`: a surplus or utility entity that reads unavailable or unknown keeps
 its last definite reading for that long, counted from when it went (`_eco_input_reading`), and only
 while the relay reads on: a ride-through keeps heat going, never starts it. Once the relay is seen
-off the reading is spent until a definite one arrives, and every relay flip during a ride re-reads
-the inputs (`_eco_holds_relay_changed`), because the eco condition is cached: a draw during a ride
-otherwise switched an off element on, and a relay back from unavailable reading on reopened a ride.
+off the reading is spent until a definite one arrives, and while a ride is open the inputs are read
+again at the top of every control pass (`_eco_holds_refresh`), because the eco condition is cached:
+three reviews found a stale condition letting a control pass switch an off element on (a draw
+during a ride, a relay back from unavailable, a switch entity re-added with no old state), each
+through a different gap in a relay-flip hook, so the read moved to where the heat is decided.
 Only a reading seen since the load is kept (a restart rides through nothing). Memory is keyed by
 (entity, active state): one power-source sensor can be both surplus and utility. A ridden utility
 keeps a hold already earned and earns none. A definite "off" right after a ride is not the surplus
 leaving (`riding`, no lockout, as at 0). One timer (`_eco_hold_timer`) wakes at the next deadline.
-All of it is skipped while both fields are 0; the template term is untouched.
+All of it is skipped while both fields are 0, and a hold of 0 reads no clock (a backward step
+parked a tank); the template term is untouched.
 
 The two switches are **views** onto the water heater, which owns and restores their state from
 its own `eco_use_utility` / `surplus_boost_enabled` attributes. They are not RestoreEntity: two

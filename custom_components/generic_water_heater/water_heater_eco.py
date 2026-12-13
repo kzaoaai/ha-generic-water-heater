@@ -215,7 +215,6 @@ class SmartEcoMixin:
         # back from a reload, not the surplus leaving (no lockout, as at 0).
         riding = (self._surplus_entity, self._surplus_state) in self._eco_input_missing_since
         utility_key = (self._utility_entity, self._utility_state)
-        utility_unseen = utility_key not in self._eco_input_last
         self._surplus_active = self._eco_input_reading(
             self._surplus_entity, self._surplus_state, now
         )
@@ -231,7 +230,7 @@ class SmartEcoMixin:
             # could not get the eco pass to see the relay on before the
             # reconcile's OFF landed, so removing this term leaves the suite
             # green. Kept because it only ever defers a credit.
-            trust=utility_unseen
+            trust=first_read
             and not self._startup_grace_active
             and self._element_reads_on(),
             now=now,
@@ -289,7 +288,7 @@ class SmartEcoMixin:
         """Whether the utility has read active for `utility_hold_seconds` (wh-12).
 
         Only the rise is delayed: a utility that stops reading active stops
-        counting at once. `trust` (the first definite reading after a reload,
+        counting at once. `trust` (the first read after a reload, definite,
         with the relay reading on) counts it at once: a reload with the
         utility carrying a heating tank would otherwise park it and start it
         again. A real start is credited once, as the grace ends
@@ -298,6 +297,11 @@ class SmartEcoMixin:
         (`ridden`) keeps an allowance already earned and earns none: the hold
         asks for the utility seen active, not remembered.
         """
+        if self._utility_hold <= timedelta(0):
+            # 0 is the behaviour before the hold existed: no clock is read, so
+            # a backward clock step cannot park a tank (fourth review).
+            self._utility_active_since = None
+            return reading
         if not reading:
             self._utility_active_since = None
             return False
@@ -316,13 +320,15 @@ class SmartEcoMixin:
     def _eco_holds_configured(self) -> bool:
         return self._utility_hold > timedelta(0) or self._eco_dropout > timedelta(0)
 
-    def _eco_holds_relay_changed(self) -> None:
-        """Read the inputs again when the relay flips (wh-12, second review).
+    def _eco_holds_refresh(self) -> None:
+        """Read the inputs again before control acts, while a ride is open.
 
         A ride-through keeps a reading only for an element that is on, and the
-        relay can go off during a ride; without a fresh read the cached
-        condition kept a ridden input open and a later control pass switched
-        an off element on.
+        eco condition is cached. Reviews found three ways for it to go stale
+        (the relay going off during a ride, a relay back from unavailable, a
+        switch entity re-added with no old state); each let a control pass
+        switch an off element on against an unavailable input. Read at the top
+        of every control pass, the condition cannot be stale when it matters.
         """
         if self._eco_holds_configured() and self._eco_input_missing_since:
             self._refresh_eco_entities()
