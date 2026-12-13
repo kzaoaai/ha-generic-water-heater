@@ -539,6 +539,11 @@ class GenericWaterHeater(
         self._cooldown_timer = None
         # One-shot check that an OFF sent to the relay took (wh-2).
         self._off_check_timer = None
+        # The eco-input repair (wh-58): its timer, whether the watch has begun
+        # (at the end of a start), and whether the repair is up.
+        self._eco_input_timer = None
+        self._eco_input_watch_active = False
+        self._eco_input_issue_raised = False
         self._pending_switch_state = None
         self._last_debug_hvac_action = None
         # Fleet-wide switch-on staggering. Every instance funnels through
@@ -1073,6 +1078,18 @@ class GenericWaterHeater(
                     self._async_forecast_changed,
                 )
             )
+        # Every configured eco input, watched for going missing (wh-58). Its
+        # own subscription, so the handlers above stay what they were. Begun
+        # once Home Assistant has started: sources load late on a start.
+        if self._eco_inputs():
+            self.async_on_remove(
+                async_track_state_change_event(
+                    self.hass, self._eco_inputs(), self._async_eco_input_changed
+                )
+            )
+        self.async_on_remove(
+            async_at_started(self.hass, self._async_begin_eco_input_watch)
+        )
 
         old_state = await self.async_get_last_state()
         extra = await self.async_get_last_extra_data()
@@ -1468,10 +1485,12 @@ class GenericWaterHeater(
             self._stale_reading_timer,
             self._surplus_fit_timer,
             self._off_check_timer,
+            self._eco_input_timer,
         ):
             if cancel_timer is not None:
                 cancel_timer()
         self._off_check_timer = None
+        self._eco_input_timer = None
         self._surplus_fit_timer = None
         self._stale_reading_timer = None
         self._manual_performance_timer = None

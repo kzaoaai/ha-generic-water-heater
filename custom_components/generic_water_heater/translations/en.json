@@ -334,7 +334,7 @@
     },
     "temperature_sensor_stale": {
       "title": "{name}: temperature reading is not moving",
-      "description": "The reading from {entity_id} stayed at {value} through {minutes} minutes of heating. A tank that is being heated moves, so the sensor has most likely stopped reporting: a flat battery, a lost radio link, or a bridge still serving its last value. On a tank with no power meter, an element that is not heating looks the same. The reading is treated as lost and the failsafe keeps the heater switched off. The repair clears itself when the sensor reports a temperature at least half a degree away from {value}. To try again without waiting, choose the heater's operation mode again or turn it on: the sensor is then given another {minutes} minutes of heating to show a change."
+      "description": "The reading from {entity_id} stayed at {value} through {minutes} minutes of heating. A tank that is being heated moves, so the sensor has most likely stopped reporting: a flat battery, a lost radio link, or a bridge still serving its last value. On a tank with no power meter, an element that is not heating looks the same. The reading is treated as lost and the failsafe keeps the heater switched off. The repair clears itself when the sensor reports a temperature at least half a degree away from {value}. To try again without waiting, turn the heater on, or choose a different operation mode that heats: the sensor is then given another {minutes} minutes of heating to show a change."
     },
     "heater_switch_unavailable": {
       "title": "{name}: heater switch unavailable",
@@ -343,6 +343,10 @@
     "disinfection_gave_up": {
       "title": "{name}: disinfection cycle gave up",
       "description": "A disinfection cycle ran for {days} days without reaching 60 °C for a full hour, so {outcome}. Hold progress reached {progress} minutes. {blocked_by} The repair clears when a new cycle starts or the disinfection policy is changed."
+    },
+    "eco_input_missing": {
+      "title": "{name}: Smart Eco input missing",
+      "description": "{entities} has been missing or without a reading for more than ten minutes. An input that reads nothing counts as giving no permission: a missing surplus or utility input stops Smart Eco heating the tank on that source, a missing forecast stops the pre-heat, and a missing surplus power reading leaves the surplus fit without a number. Check that the entity still exists under that id (a device that is renamed or added again gets new ids) and that its integration is running, or choose another entity in the heater's options. The repair clears itself when every configured input reads again."
     }
   }
 }

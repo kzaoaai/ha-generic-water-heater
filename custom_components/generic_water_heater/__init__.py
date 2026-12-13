@@ -402,6 +402,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         "temperature_sensor_stale",
         "heater_switch_unavailable",
         "disinfection_gave_up",
+        "eco_input_missing",
     ):
         ir.async_delete_issue(hass, DOMAIN, f"{kind}_{entry.entry_id}")
 

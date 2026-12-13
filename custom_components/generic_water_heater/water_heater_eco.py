@@ -22,6 +22,8 @@ from . import (
     smart_eco_state_signal,
 )
 from .water_heater_const import (
+    ISSUE_ECO_INPUT,
+    OUTAGE_REPAIR_AFTER,
     STARTUP_GRACE,
     DISINFECTION_BYPASS_HOURS,
     SURPLUS_FIT_LABEL,
@@ -522,6 +524,78 @@ class SmartEcoMixin:
             "smart eco off-until-target ended (%s) -> %s", reason, previous
         )
         await self.async_set_smart_eco_mode(previous, source="off_until_target")
+
+    def _eco_inputs(self) -> list[str]:
+        """The configured entities the eco policy, the boost and the fit read."""
+        inputs = [self._surplus_entity, self._utility_entity, self._surplus_power_entity]
+        if self._forecast_preheat is not None:
+            inputs.append(self._forecast_preheat["entity"])
+        return [entity_id for entity_id in dict.fromkeys(inputs) if entity_id]
+
+    def _missing_eco_inputs(self) -> list[str]:
+        missing = []
+        for entity_id in self._eco_inputs():
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                missing.append(entity_id)
+        return missing
+
+    @callback
+    def _async_begin_eco_input_watch(self, _hass=None) -> None:
+        """Start watching at the end of a start (at once on a reload).
+
+        The repair outlives a reload, so the first look clears one an earlier
+        load raised for an input that is back, or no longer configured.
+        """
+        self._eco_input_watch_active = True
+        self._eco_input_issue_raised = True
+        self._check_eco_inputs()
+
+    @callback
+    def _async_eco_input_changed(self, _event: Event[EventStateChangedData]) -> None:
+        self._check_eco_inputs()
+
+    @callback
+    def _check_eco_inputs(self) -> None:
+        """Raise eco_input_missing for an input gone or silent for 10 minutes.
+
+        wh-58. A missing or renamed input reads as "not eco" and parks the
+        tank, which is safe and was silent: the Felicity device re-added under
+        new ids would have left both tanks "Blocked by eco condition" for good,
+        seen only in a sensor state. Gone (no state at all), unavailable and
+        unknown all count; the repair names every input that is, and clears
+        itself when they all read again. One timer from the first input that
+        went missing; an input that is back before it fires cancels it only if
+        none is still missing.
+        """
+        if self.hass is None or not self._eco_input_watch_active:
+            return
+        missing = self._missing_eco_inputs()
+        if not missing:
+            if self._eco_input_timer is not None:
+                self._eco_input_timer()
+                self._eco_input_timer = None
+            if self._eco_input_issue_raised:
+                self._clear_issue(ISSUE_ECO_INPUT)
+                self._eco_input_issue_raised = False
+            return
+        if self._eco_input_issue_raised:
+            # Up already: keep the list it names current.
+            self._raise_issue(ISSUE_ECO_INPUT, entities=", ".join(missing))
+            return
+        if self._eco_input_timer is None:
+            self._eco_input_timer = async_call_later(
+                self.hass, OUTAGE_REPAIR_AFTER.total_seconds(), self._async_eco_input_timeout
+            )
+
+    @callback
+    def _async_eco_input_timeout(self, _now) -> None:
+        self._eco_input_timer = None
+        if self.hass is None:
+            return
+        if missing := self._missing_eco_inputs():
+            self._eco_input_issue_raised = True
+            self._raise_issue(ISSUE_ECO_INPUT, entities=", ".join(missing))
 
     def _tank_satisfied(self) -> bool:
         """The tank has what it was heated for, as far as control can tell.
