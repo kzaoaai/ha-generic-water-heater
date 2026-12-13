@@ -473,6 +473,7 @@ class GenericWaterHeater(
         self._eco_input_last: dict[tuple[str, str], bool] = {}
         self._eco_input_missing_since: dict[tuple[str, str], datetime] = {}
         self._utility_active_since: datetime | None = None
+        self._utility_credited = False
         self._eco_hold_timer = None
         self._eco_template_met = False
         self._surplus_active = False
@@ -714,7 +715,10 @@ class GenericWaterHeater(
             # start restores this to carry a boost through its grace, and a
             # carry that published itself here would be carried again by every
             # restart inside it, boosting on no surplus at all in a crash loop.
-            "surplus_active": self._surplus_active,
+            # A ridden surplus is not published (wh-12, sixth review): a stop
+            # during a ride would be restored as a carried surplus.
+            "surplus_active": self._surplus_active
+            and (self._surplus_entity, self._surplus_state) not in self._eco_input_missing_since,
             "surplus_boost_target": self._surplus_boost_target,
             "forecast_preheat_active": self._forecast_poor(),
             "surplus_boost_locked_until": (

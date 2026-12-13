@@ -503,9 +503,12 @@ active that long (`_utility_held`); leaving it is immediate. A tank already heat
 credited at once, never a cold one: after a reload, at the first read if it is definite and the
 relay reads on (`trust`; a utility first read later is not credited); after a real start, once, as the grace ends, if the relay reads on then
 (`_async_startup_grace_expired`). Not during the grace: relays replay on and off as they reconnect,
-and a credit given at a replayed ON lifted a park the grace then kept lifted. Without the credit a
-hold longer than the grace parked a heating tank and started it again at every restart; credited
-at the first read with no relay test, a reload inside a hold started heat.
+and a credit given at a replayed ON lifted a park the grace then kept lifted. The credit is a flag
+(`_utility_credited`), not a moved timestamp: it counts only while the relay reads on and is
+dropped at the first read with it off (a moved timestamp outlived the element and a later draw
+started heat on a utility seen for seconds). Without the credit a hold longer than the grace parked
+a heating tank and started it again at every restart; credited at the first read with no relay
+test, a reload inside a hold started heat.
 `eco_input_dropout_seconds`: a surplus or utility entity that reads unavailable or unknown keeps
 its last definite reading for that long, counted from when it went (`_eco_input_reading`), and only
 while the relay reads on: a ride-through keeps heat going, never starts it. Once the relay is seen
@@ -521,7 +524,8 @@ it stays as the guarantee that does not depend on which events arrive.
 Only a reading seen since the load is kept (a restart rides through nothing). Memory is keyed by
 (entity, active state): one power-source sensor can be both surplus and utility. A ridden utility
 keeps a hold already earned and earns none. A definite "off" right after a ride is not the surplus
-leaving (`riding`, no lockout, as at 0). One timer (`_eco_hold_timer`) wakes at the next deadline.
+leaving (`riding`, no lockout, as at 0). A ridden surplus is published as `surplus_active` False,
+or a stop during a ride would be restored as a carried surplus. One timer (`_eco_hold_timer`) wakes at the next deadline.
 All of it is skipped while both fields are 0, and a hold of 0 reads no clock (a backward step
 parked a tank); the template term is untouched.
 

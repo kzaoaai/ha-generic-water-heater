@@ -140,9 +140,7 @@ class SmartEcoMixin:
             # park the grace then kept lifted (third review). Asked at the end
             # because the relay can report on after the utility (second).
             if self._utility_active_since is not None and self._element_reads_on():
-                self._utility_active_since = min(
-                    self._utility_active_since, dt_util.utcnow() - self._utility_hold
-                )
+                self._utility_credited = True
             self._refresh_eco_entities()
             self._recompute_eco_condition()
         self._startup_grace_active = False
@@ -301,21 +299,29 @@ class SmartEcoMixin:
             # 0 is the behaviour before the hold existed: no clock is read, so
             # a backward clock step cannot park a tank (fourth review).
             self._utility_active_since = None
+            self._utility_credited = False
             return reading
         if not reading:
             self._utility_active_since = None
+            self._utility_credited = False
             return False
         if ridden:
             if not self._utility_active:
                 self._utility_active_since = None
+                self._utility_credited = False
             return self._utility_active
         if self._utility_active_since is None:
             self._utility_active_since = now
         if trust:
-            self._utility_active_since = min(
-                self._utility_active_since, now - self._utility_hold
-            )
-        return now - self._utility_active_since >= self._utility_hold
+            self._utility_credited = True
+        # The credit is a flag, not a moved timestamp: it counts only while
+        # the relay reads on and is dropped at the first read with it off, so
+        # it keeps an element on and never switches one on later (sixth
+        # review: a moved timestamp let a draw after a reload start heat on a
+        # utility seen for 36 s).
+        if self._utility_credited and not self._element_reads_on():
+            self._utility_credited = False
+        return self._utility_credited or now - self._utility_active_since >= self._utility_hold
 
     def _eco_holds_configured(self) -> bool:
         return self._utility_hold > timedelta(0) or self._eco_dropout > timedelta(0)
@@ -330,7 +336,9 @@ class SmartEcoMixin:
         switch an off element on against an unavailable input. Read at the top
         of every control pass, the condition cannot be stale when it matters.
         """
-        if self._eco_holds_configured() and self._eco_input_missing_since:
+        if self._eco_holds_configured() and (
+            self._eco_input_missing_since or self._utility_credited
+        ):
             self._refresh_eco_entities()
             self._recompute_eco_condition()
 
