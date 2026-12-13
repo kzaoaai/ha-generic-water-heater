@@ -7,6 +7,7 @@ from homeassistant.core import Event, EventStateChangedData, callback
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers.event import TrackTemplateResult, async_call_later
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.template import result_as_boolean
 import homeassistant.util.dt as dt_util
 from . import (
@@ -548,11 +549,17 @@ class SmartEcoMixin:
         load raised for an input that is back, or no longer configured.
         """
         self._eco_input_watch_active = True
-        # Cleared, not marked as up: marking it up sent an input still missing
-        # at this first look straight down the "up already" branch, and the
-        # repair flashed at every start and reload (review of wh-58).
-        self._clear_issue(ISSUE_ECO_INPUT)
-        self._eco_input_issue_raised = False
+        # A repair an earlier load raised stays up while an input is still
+        # missing (so a person's "ignore" is kept) and goes when none is. Never
+        # a new one at this first look: an input not back yet at a reload or
+        # the end of a start gets its 10 minutes (reviews of wh-58).
+        up = (
+            ir.async_get(self.hass).async_get_issue(DOMAIN, self._issue_id(ISSUE_ECO_INPUT))
+            is not None
+        )
+        self._eco_input_issue_raised = up and bool(self._missing_eco_inputs())
+        if up and not self._eco_input_issue_raised:
+            self._clear_issue(ISSUE_ECO_INPUT)
         self._check_eco_inputs()
 
     @callback
@@ -635,16 +642,21 @@ class SmartEcoMixin:
             return False
         if self._load_shed or self._temperature_lost or self._current_temperature is None:
             return False
-        if self._pending_switch_state == STATE_ON or self._fleet_hold_reason is not None:
+        if self._pending_switch_state == STATE_ON:
             return False
-        # The commanded state is only a record of the last command. Inside the
-        # hysteresis band control sends nothing, so after a relay dropout that
-        # came back off the record can say ON while nothing is asked for, and
-        # the pause, which has no time bound, outlasted any heat (review of
-        # wh-26). It counts only while control would still heat.
-        if self._last_commanded_switch_state == STATE_ON and (
+        # The commanded state and the fleet hold are records of the last
+        # request. Inside the hysteresis band control sends nothing, so after a
+        # relay dropout that came back off, or a stagger retry that found the
+        # tank in the band, either can still say ON while nothing is asked for,
+        # and the pause, which has no time bound, outlasted any heat (reviews
+        # of wh-26). They count only while control would still heat.
+        wants_heat = (
             self._current_operation == STATE_PERFORMANCE
             or self._electric_mode_wants_heating()
+        )
+        if wants_heat and (
+            self._last_commanded_switch_state == STATE_ON
+            or self._fleet_hold_reason is not None
         ):
             return False
         heater = self.hass.states.get(self.heater_entity_id)

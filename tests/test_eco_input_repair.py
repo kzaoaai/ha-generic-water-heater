@@ -125,3 +125,16 @@ async def test_an_input_missing_at_load_still_waits_its_ten_minutes(hass, world)
         assert issue(hass, KIND, entry) is None
         await tick(hass, frozen, 2)
         assert issue(hass, KIND, entry) is not None
+
+
+async def test_a_repair_still_due_survives_a_reload(hass, world):  # noqa: F811
+    """Second review of wh-58: deleting it at every load lost a person's ignore."""
+    with freeze_time(TRIGGER) as frozen:
+        entry = await setup_inputs(hass)
+        hass.states.async_set(PV_EXCESS, STATE_UNAVAILABLE)
+        await hass.async_block_till_done()
+        await tick(hass, frozen, 11)
+        assert issue(hass, KIND, entry) is not None, "test premise"
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert issue(hass, KIND, entry) is not None

@@ -203,3 +203,32 @@ async def test_a_stale_on_record_inside_the_band_does_not_hold_the_pause(hass, w
         assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_OFF, "test premise"
         await advance(hass, frozen, 61)
         assert hass.states.get(UPSTAIRS).attributes["smart_eco_pause_reason"] is None
+
+
+async def test_a_stagger_hold_left_inside_the_band_does_not_hold_the_pause(hass, world):  # noqa: F811
+    """Second review of wh-26. The retry clears the deferred ON but not the hold.
+
+    A person's ON at the lower threshold is deferred by the stagger; the next
+    reading is inside the band, so the retry sends nothing and the hold stays.
+    """
+    from tests.test_integration_setup import DOWNSTAIRS_SWITCH
+
+    with freeze_time(TRIGGER) as frozen:
+        hass.states.async_set(UPSTAIRS_SENSOR, "55", {"device_class": "temperature"})
+        await setup_both(hass, stagger_seconds=60.0, cold_tolerance=5.0)
+        await hass.services.async_call(
+            "water_heater", "turn_on", {"entity_id": "water_heater.downstairs"}, blocking=True
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get(DOWNSTAIRS_SWITCH).state == STATE_ON, "test premise"
+        await advance(hass, frozen, 2)
+        await hass.services.async_call(
+            "water_heater", "turn_on", {"entity_id": UPSTAIRS}, blocking=True
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_OFF, "test premise: staggered"
+        hass.states.async_set(UPSTAIRS_SENSOR, "55.2", {"device_class": "temperature"})
+        await hass.async_block_till_done()
+        await advance(hass, frozen, 60)
+        await advance(hass, frozen, 61)
+        assert hass.states.get(UPSTAIRS).attributes["smart_eco_pause_reason"] is None

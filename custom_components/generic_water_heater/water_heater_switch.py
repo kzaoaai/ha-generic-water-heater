@@ -1257,6 +1257,8 @@ class SwitchControlMixin:
         if heater is None or heater.state == STATE_ON:
             return
 
+        # A new run: a later refused OFF is a new refusal, and warns.
+        self._off_check_warned = False
         _LOGGER.debug("Turning on heater %s", self.heater_entity_id)
         self._debug_log("service call: turn_on entity_id=%s", self.heater_entity_id)
         self._last_switch_change_time = now

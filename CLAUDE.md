@@ -101,9 +101,10 @@ runs before the test).
 
 "Satisfied", for the two bypasses that end on it (a person's ON, `manual_on_wait_idle`, and "Off
 until target"), is `_tank_satisfied()` since 2026-12-13 (wh-26): mode electric or performance, not
-shed, a reading that is not lost, control no longer asking for heat (no deferred ON, no fleet
-hold, and a commanded ON only while control would still heat: inside the band it sends nothing, so
-after a relay dropout the record can say ON with nothing asked) and a relay that reads off. It was 60 s of `hvac_action == "idle"`, and
+shed, a reading that is not lost, control no longer asking for heat (no deferred ON; a commanded
+ON or a fleet hold only while control would still heat: inside the band it sends nothing, so after
+a relay dropout or a stagger retry either record can say ON with nothing asked) and a relay that
+reads off. It was 60 s of `hvac_action == "idle"`, and
 idle only means the relay does not read on: an ON held back by `min_off_duration` (120 s upstairs)
 or the stagger read as a tank at target, the bypass ended, the gate parked the tank and the ON was
 dropped. Deliberately not a comparison with the target: inside the hysteresis band control has
