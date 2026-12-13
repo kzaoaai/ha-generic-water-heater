@@ -79,6 +79,8 @@ from . import (
     CONF_TEMP_STEP,
     CONF_UTILITY_ENTITY,
     CONF_UTILITY_STATE,
+    CONF_UTILITY_HOLD_SECONDS,
+    CONF_ECO_DROPOUT_SECONDS,
     DEFAULT_ACTIVE_STATE,
     DOMAIN,
     SERVICE_RELEASE,
@@ -252,6 +254,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         surplus_power_entity=surplus_power_entity if surplus_entity else None,
         utility_entity=utility_entity,
         utility_state=data.get(CONF_UTILITY_STATE) or DEFAULT_ACTIVE_STATE,
+        utility_hold_seconds=data.get(CONF_UTILITY_HOLD_SECONDS) or 0,
+        eco_dropout_seconds=data.get(CONF_ECO_DROPOUT_SECONDS) or 0,
         surplus_boost_target=(
             float(surplus_boost_target) if surplus_boost_target is not None else None
         ),
@@ -406,6 +410,8 @@ class GenericWaterHeater(
         surplus_state=DEFAULT_ACTIVE_STATE,
         utility_entity=None,
         utility_state=DEFAULT_ACTIVE_STATE,
+        utility_hold_seconds=0,
+        eco_dropout_seconds=0,
         surplus_boost_target=None,
         forecast_preheat=None,
         surplus_power_entity=None,
@@ -459,6 +465,15 @@ class GenericWaterHeater(
         self._surplus_state = surplus_state
         self._utility_entity = utility_entity
         self._utility_state = utility_state
+        # wh-12: 0 = at once, the behaviour before these existed.
+        self._utility_hold = timedelta(seconds=max(0.0, float(utility_hold_seconds)))
+        self._eco_dropout = timedelta(seconds=max(0.0, float(eco_dropout_seconds)))
+        # The last definite reading of each eco input, and since when it has
+        # had none. Empty at load: a restart or a reload rides through nothing.
+        self._eco_input_last: dict[str, bool] = {}
+        self._eco_input_missing_since: dict[str, datetime] = {}
+        self._utility_active_since: datetime | None = None
+        self._eco_hold_timer = None
         self._eco_template_met = False
         self._surplus_active = False
         self._utility_active = False
@@ -1495,11 +1510,13 @@ class GenericWaterHeater(
             self._surplus_fit_timer,
             self._off_check_timer,
             self._eco_input_timer,
+            self._eco_hold_timer,
         ):
             if cancel_timer is not None:
                 cancel_timer()
         self._off_check_timer = None
         self._eco_input_timer = None
+        self._eco_hold_timer = None
         self._surplus_fit_timer = None
         self._stale_reading_timer = None
         self._manual_performance_timer = None

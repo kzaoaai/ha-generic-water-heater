@@ -38,6 +38,8 @@
               "surplus_power_entity": "Surplus power sensor (optional)",
               "utility_entity": "Utility entity",
               "utility_state": "Utility active state",
+              "utility_hold_seconds": "Utility must hold for",
+              "eco_input_dropout_seconds": "Ride through input dropouts",
               "eco_mode_template_condition": "Extra condition (template, optional)",
               "smart_eco_manual_off_resume_hours": "Smart Eco Mode Auto Resume"
             },
@@ -47,6 +49,8 @@
               "surplus_power_entity": "How much the surplus can still carry, in W or kW, negative when it is short. With it, heaters that heat only on the surplus start one at a time, the tank closest to its goal first (so one tank gets hot before two get warm), and only if the heater's draw fits; when the surplus runs short the last one started stops first and the others carry on. A 'curtailed' attribute on the sensor means more is available than the number says. Leave empty to let the surplus entity alone decide.",
               "utility_entity": "An entity that says the utility supply is carrying the house. While it is active and the heater's 'Eco: Use Utility' switch is on, heating is allowed up to the normal target.",
               "utility_state": "The state that means 'active', for example 'on', or 'Utility' for a power-source sensor. Compared ignoring case.",
+              "utility_hold_seconds": "How long the utility must read active before it allows heat, so a source that flips to Utility for a few seconds does not start the element. Leaving the utility still stops heat at once. 0 = at once.",
+              "eco_input_dropout_seconds": "How long the surplus or utility entity may read unavailable or unknown before it counts as not allowing heat and Smart Eco parks the tank, for example while the inverter integration reloads. It keeps its last reading meanwhile. 0 = at once.",
               "eco_mode_template_condition": "Optional. A boolean template that also allows heating when true, OR'd with the two entities above. Leave empty when the entities say everything. Smart Eco policy itself is controlled by a select entity with modes Off, Off until target reached, On until next manual control, Auto Resume after Delay, and Always ON.",
               "smart_eco_manual_off_resume_hours": "In Smart Eco Mode 'Auto Resume after Delay', manual OFF pauses Smart Eco policy for this many hours before automatic resumption. It is also the bound on 'Off until target reached': if the tank never reaches target, Smart Eco is restored after this long rather than staying down indefinitely."
             }
@@ -197,6 +201,8 @@
               "surplus_power_entity": "Surplus power sensor (optional)",
               "utility_entity": "Utility entity",
               "utility_state": "Utility active state",
+              "utility_hold_seconds": "Utility must hold for",
+              "eco_input_dropout_seconds": "Ride through input dropouts",
               "eco_mode_template_condition": "Extra condition (template, optional)",
               "smart_eco_manual_off_resume_hours": "Smart Eco Mode Auto Resume"
             },
@@ -206,6 +212,8 @@
               "surplus_power_entity": "How much the surplus can still carry, in W or kW, negative when it is short. With it, heaters that heat only on the surplus start one at a time, the tank closest to its goal first (so one tank gets hot before two get warm), and only if the heater's draw fits; when the surplus runs short the last one started stops first and the others carry on. A 'curtailed' attribute on the sensor means more is available than the number says. Leave empty to let the surplus entity alone decide.",
               "utility_entity": "An entity that says the utility supply is carrying the house. While it is active and the heater's 'Eco: Use Utility' switch is on, heating is allowed up to the normal target.",
               "utility_state": "The state that means 'active', for example 'on', or 'Utility' for a power-source sensor. Compared ignoring case.",
+              "utility_hold_seconds": "How long the utility must read active before it allows heat, so a source that flips to Utility for a few seconds does not start the element. Leaving the utility still stops heat at once. 0 = at once.",
+              "eco_input_dropout_seconds": "How long the surplus or utility entity may read unavailable or unknown before it counts as not allowing heat and Smart Eco parks the tank, for example while the inverter integration reloads. It keeps its last reading meanwhile. 0 = at once.",
               "eco_mode_template_condition": "Optional. A boolean template that also allows heating when true, OR'd with the two entities above. Leave empty when the entities say everything. Smart Eco policy itself is controlled by a select entity with modes Off, Off until target reached, On until next manual control, Auto Resume after Delay, and Always ON.",
               "smart_eco_manual_off_resume_hours": "In Smart Eco Mode 'Auto Resume after Delay', manual OFF pauses Smart Eco policy for this many hours before automatic resumption. It is also the bound on 'Off until target reached': if the tank never reaches target, Smart Eco is restored after this long rather than staying down indefinitely."
             }

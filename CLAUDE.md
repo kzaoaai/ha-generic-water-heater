@@ -497,6 +497,17 @@ it would drop that entry to "no eco condition", where Smart Eco is inert and the
 source, including a battery overnight (`_is_smart_eco_enforcing` needs `_has_eco_condition()`).
 Do not reuse the legacy `eco_entity` / `eco_value` keys: v4 migration turns those into a template.
 
+Two timings soften the entities (wh-12, 2026-12-13; AA chose fields over a checkbox, 0 = off and
+the default). `utility_hold_seconds`: the utility counts only after reading active that long
+(`_utility_held`); leaving it is immediate, and the first read after a load trusts what it finds,
+or a restart with the utility on would park a heating tank and start it again.
+`eco_input_dropout_seconds`: a surplus or utility entity that reads unavailable or unknown keeps
+its last definite reading for that long, counted from when it went (`_eco_input_reading`). Only a
+reading seen since this heater loaded is kept, so a restart rides through nothing and an input
+unavailable at load reads inactive at once; an inactive last reading allows nothing either way.
+One timer (`_eco_hold_timer`) wakes at the next deadline. Neither touches the template term, and a
+ride-through that runs out is not the surplus leaving (no lockout).
+
 The two switches are **views** onto the water heater, which owns and restores their state from
 its own `eco_use_utility` / `surplus_boost_enabled` attributes. They are not RestoreEntity: two
 entities restoring one fact is the setup-order race 4.4.1 fixed for the disinfection policy.

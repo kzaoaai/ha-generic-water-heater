@@ -196,11 +196,19 @@ class SmartEcoMixin:
         # commanded it, because a slow relay reports its ON later.
         surplus_was_heating = self._surplus_heating_now()
         was_surplus = self._surplus_active
-        self._surplus_active = self._entity_active(self._surplus_entity, self._surplus_state)
+        now = dt_util.utcnow()
+        self._surplus_active = self._eco_input_reading(
+            self._surplus_entity, self._surplus_state, now
+        )
         if self._surplus_active:
             # Seen again: nothing is carried any more (_surplus_for_boost).
             self._carried_surplus = False
-        self._utility_active = self._entity_active(self._utility_entity, self._utility_state)
+        self._utility_active = self._utility_held(
+            self._eco_input_reading(self._utility_entity, self._utility_state, now),
+            first_read,
+            now,
+        )
+        self._arm_eco_hold_timer(now)
         if self._surplus_active != was_surplus:
             surplus = self.hass.states.get(self._surplus_entity)
             self._handle_surplus_edge(
@@ -209,6 +217,76 @@ class SmartEcoMixin:
                 left=surplus is not None
                 and surplus.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN),
             )
+
+    def _eco_input_reading(self, entity_id: str | None, active_state: str, now) -> bool:
+        """An eco input's reading, held through a short dropout (wh-12).
+
+        A definite reading is taken as it is and remembered. Unavailable,
+        unknown or gone keeps the last definite reading for up to
+        `eco_input_dropout_seconds`, counted from when it went, then reads
+        inactive as it always has. With nothing remembered (0, or nothing read
+        since this heater loaded) it reads inactive at once: a restart or a
+        reload rides through nothing, so the hold can only keep a reading this
+        heater has seen, never start heat on one it has not.
+        """
+        if entity_id is None:
+            return False
+        state = self.hass.states.get(entity_id)
+        if state is not None and state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            active = self._entity_active(entity_id, active_state)
+            self._eco_input_last[entity_id] = active
+            self._eco_input_missing_since.pop(entity_id, None)
+            return active
+        if self._eco_dropout <= timedelta(0) or not self._eco_input_last.get(entity_id):
+            return False
+        since = self._eco_input_missing_since.setdefault(
+            entity_id, state.last_changed if state is not None else now
+        )
+        return now - since < self._eco_dropout
+
+    def _utility_held(self, reading: bool, first_read: bool, now) -> bool:
+        """Whether the utility has read active for `utility_hold_seconds` (wh-12).
+
+        Only the rise is delayed: a utility that stops reading active stops
+        counting at once. The first read after a load trusts what it finds, as
+        the startup grace trusts a true condition: with the utility already on
+        before a restart or a reload, waiting out the hold would park a tank
+        that was heating and start it again, a relay operation for nothing.
+        """
+        if not reading:
+            self._utility_active_since = None
+            return False
+        if self._utility_active_since is None:
+            self._utility_active_since = now - self._utility_hold if first_read else now
+        return now - self._utility_active_since >= self._utility_hold
+
+    def _arm_eco_hold_timer(self, now) -> None:
+        """Wake when a utility hold or a dropout hold runs out."""
+        if self._eco_hold_timer is not None:
+            self._eco_hold_timer()
+            self._eco_hold_timer = None
+        if getattr(self, "_removed", False):
+            return
+        deadlines = []
+        if self._utility_active_since is not None and not self._utility_active:
+            deadlines.append(self._utility_active_since + self._utility_hold)
+        for entity_id, since in self._eco_input_missing_since.items():
+            if self._eco_input_last.get(entity_id):
+                deadlines.append(since + self._eco_dropout)
+        deadlines = [d for d in deadlines if d > now]
+        if not deadlines:
+            return
+        delay = (min(deadlines) - now).total_seconds()
+        self._eco_hold_timer = async_call_later(self.hass, delay, self._async_eco_hold_expired)
+
+    async def _async_eco_hold_expired(self, _now) -> None:
+        """A hold ran out: read the inputs again and act on the result."""
+        self._eco_hold_timer = None
+        if self.hass is None or getattr(self, "_removed", False):
+            return
+        self._refresh_eco_entities()
+        self._recompute_eco_condition()
+        await self._async_eco_inputs_changed(None)
 
     def _recompute_eco_condition(self) -> None:
         """Combine the terms: surplus, OR utility while it is used, OR template."""

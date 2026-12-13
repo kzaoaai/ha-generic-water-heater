@@ -37,6 +37,8 @@ from . import (
     CONF_TEMP_MAX,
     CONF_UTILITY_ENTITY,
     CONF_UTILITY_STATE,
+    CONF_UTILITY_HOLD_SECONDS,
+    CONF_ECO_DROPOUT_SECONDS,
     CONF_WATER_IN_USE_ENTITY,
     CONF_POWER_SENSOR,
     CONF_TEMP_MIN,
@@ -87,6 +89,8 @@ SECTIONS: dict[str, tuple[str, ...]] = {
         CONF_SURPLUS_POWER_ENTITY,
         CONF_UTILITY_ENTITY,
         CONF_UTILITY_STATE,
+        CONF_UTILITY_HOLD_SECONDS,
+        CONF_ECO_DROPOUT_SECONDS,
         CONF_ECO_TEMPLATE,
         CONF_SMART_ECO_MANUAL_OFF_RESUME_HOURS,
     ),
@@ -191,6 +195,14 @@ def _build_data_schema(current: dict | None = None) -> vol.Schema:
                     CONF_UTILITY_STATE,
                     default=current.get(CONF_UTILITY_STATE) or DEFAULT_ACTIVE_STATE,
                 ): selector({"text": {}}),
+                vol.Optional(
+                    CONF_UTILITY_HOLD_SECONDS,
+                    default=current.get(CONF_UTILITY_HOLD_SECONDS, 0),
+                ): selector({"number": {"min": 0, "max": 600, "step": 1, "mode": "box", "unit_of_measurement": "s"}}),
+                vol.Optional(
+                    CONF_ECO_DROPOUT_SECONDS,
+                    default=current.get(CONF_ECO_DROPOUT_SECONDS, 0),
+                ): selector({"number": {"min": 0, "max": 600, "step": 1, "mode": "box", "unit_of_measurement": "s"}}),
                 vol.Optional(
                     CONF_ECO_TEMPLATE,
                     description={"suggested_value": _eco_template_default(current)},
@@ -399,6 +411,8 @@ def _apply_cleared_and_defaults(user_input: dict) -> dict:
     flat.setdefault(CONF_SURPLUS_POWER_ENTITY, "")
     flat.setdefault(CONF_UTILITY_ENTITY, "")
     flat.setdefault(CONF_UTILITY_STATE, DEFAULT_ACTIVE_STATE)
+    flat.setdefault(CONF_UTILITY_HOLD_SECONDS, 0)
+    flat.setdefault(CONF_ECO_DROPOUT_SECONDS, 0)
     flat.setdefault(CONF_SURPLUS_BOOST_TARGET, None)
     flat.setdefault(CONF_WATER_IN_USE_ENTITY, "")
     flat.setdefault(CONF_POWER_SENSOR, "")

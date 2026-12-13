@@ -96,6 +96,7 @@ async def async_get_config_entry_diagnostics(
                     "_surplus_fit_timer",
                     "_off_check_timer",
                     "_eco_input_timer",
+                    "_eco_hold_timer",
                 )
             },
             "attributes": heater.extra_state_attributes,

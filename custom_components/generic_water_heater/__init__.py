@@ -67,6 +67,11 @@ CONF_SURPLUS_ENTITY = "surplus_entity"
 CONF_SURPLUS_STATE = "surplus_state"
 CONF_UTILITY_ENTITY = "utility_entity"
 CONF_UTILITY_STATE = "utility_state"
+# wh-12: how long the utility must read active before it allows heat, and
+# how long a surplus or utility input may read unavailable or unknown before
+# it counts as not eco. 0 = at once, the behaviour before they existed.
+CONF_UTILITY_HOLD_SECONDS = "utility_hold_seconds"
+CONF_ECO_DROPOUT_SECONDS = "eco_input_dropout_seconds"
 DEFAULT_ACTIVE_STATE = "on"
 # Optional (4.7.0): a power sensor saying how much the surplus can still carry,
 # in W or kW, negative for a shortfall. With it, heat that depends on the surplus
