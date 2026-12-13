@@ -510,7 +510,12 @@ a restart rides through nothing; an inactive last reading allows nothing. Memory
 (entity, active state), because one power-source sensor can be both surplus and utility. A
 ridden-through utility keeps a hold already earned and earns none. A definite "off" right after a
 ride-through is not the surplus leaving (`riding`, no lockout, as at 0). One timer
-(`_eco_hold_timer`) wakes at the next deadline. The template term is untouched.
+(`_eco_hold_timer`) wakes at the next deadline. The template term is untouched. Second review:
+`trust` is applied at every read, not only at the rise, and the inputs are read once more as the
+grace ends, because the relay can report on after the utility; and a ridden reading counts only
+while the relay reads on, re-read at every relay flip during a ride or the grace
+(`_eco_holds_relay_changed`), because a draw during a ride otherwise switched an off element on
+against an unavailable input. All of it is skipped while both fields are 0.
 
 The two switches are **views** onto the water heater, which owns and restores their state from
 its own `eco_use_utility` / `surplus_boost_enabled` attributes. They are not RestoreEntity: two

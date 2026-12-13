@@ -564,6 +564,8 @@ class SwitchControlMixin:
             # reconcile pass it triggers below.
             if state_changed and not returned_from_unavailable:
                 self._last_switch_change_time = now
+            if state_changed:
+                self._eco_holds_relay_changed()
             # Manual and externally driven flips energise the same inverter
             # whether or not the fleet ever admitted them.
             if new_state.state == STATE_ON:
