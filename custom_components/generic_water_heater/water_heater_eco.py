@@ -133,7 +133,16 @@ class SmartEcoMixin:
     async def _async_startup_grace_expired(self, _now) -> None:
         """Hand the tank back to the eco gate."""
         if self._eco_holds_configured():
-            # Last look while `trust` still sees the grace (wh-12).
+            # wh-12: a utility that reads active as the grace ends, with the
+            # relay on, is counted as held. Asked here, once, and never during
+            # the grace: a relay replays on and off as it reconnects after a
+            # start (2026-10-02), and a credit given at a replayed ON lifted a
+            # park the grace then kept lifted (third review). Asked at the end
+            # because the relay can report on after the utility (second).
+            if self._utility_active_since is not None and self._element_reads_on():
+                self._utility_active_since = min(
+                    self._utility_active_since, dt_util.utcnow() - self._utility_hold
+                )
             self._refresh_eco_entities()
             self._recompute_eco_condition()
         self._startup_grace_active = False
@@ -217,7 +226,14 @@ class SmartEcoMixin:
         self._utility_active = self._utility_held(
             utility,
             ridden=utility_key in self._eco_input_missing_since,
-            trust=(utility_unseen or self._startup_grace_active) and self._element_reads_on(),
+            # Not inside the grace: a start is credited once, at its end.
+            # Not pinned: a test that set a replayed ON at the first reading
+            # could not get the eco pass to see the relay on before the
+            # reconcile's OFF landed, so removing this term leaves the suite
+            # green. Kept because it only ever defers a credit.
+            trust=utility_unseen
+            and not self._startup_grace_active
+            and self._element_reads_on(),
             now=now,
         )
         self._arm_eco_hold_timer(now)
@@ -260,18 +276,25 @@ class SmartEcoMixin:
         )
         # Kept only for an element that is on: a ride-through can keep heat
         # going, never start it (second review: a draw during a ride cooled
-        # the tank and the control pass switched an off element on).
-        return now - since < self._eco_dropout and self._element_reads_on()
+        # the tank and the control pass switched an off element on). Once the
+        # element is seen off the reading is spent until a definite one
+        # arrives: a relay that came back from unavailable reading on
+        # reopened a closed ride (third review).
+        if not self._element_reads_on():
+            self._eco_input_last[key] = False
+            return False
+        return now - since < self._eco_dropout
 
     def _utility_held(self, reading: bool, *, ridden: bool, trust: bool, now) -> bool:
         """Whether the utility has read active for `utility_hold_seconds` (wh-12).
 
         Only the rise is delayed: a utility that stops reading active stops
-        counting at once. `trust` (the first definite reading since the load,
-        or any inside the startup grace, AND the relay reading on) counts it at
-        once: a restart or a reload with the utility carrying a heating tank
-        would otherwise park it and start it again. It can keep an element on,
-        never switch one on, like `_carry_in_force`. A ridden-through reading
+        counting at once. `trust` (the first definite reading after a reload,
+        with the relay reading on) counts it at once: a reload with the
+        utility carrying a heating tank would otherwise park it and start it
+        again. A real start is credited once, as the grace ends
+        (`_async_startup_grace_expired`). Either way it can keep an element
+        on, never switch one on, like `_carry_in_force`. A ridden-through reading
         (`ridden`) keeps an allowance already earned and earns none: the hold
         asks for the utility seen active, not remembered.
         """
@@ -285,8 +308,6 @@ class SmartEcoMixin:
         if self._utility_active_since is None:
             self._utility_active_since = now
         if trust:
-            # Credited whenever trust holds, not only at the rise: the relay
-            # can report on after the utility does (second review).
             self._utility_active_since = min(
                 self._utility_active_since, now - self._utility_hold
             )
@@ -298,15 +319,12 @@ class SmartEcoMixin:
     def _eco_holds_relay_changed(self) -> None:
         """Read the inputs again when the relay flips (wh-12, second review).
 
-        Both holds ask whether the relay reads on: `trust` inside the grace,
-        and a ride-through, which keeps a reading only for an element that is
-        on. The relay can report after the inputs, and can go off during a
-        ride; without a fresh read the cached condition kept a ridden input
-        open and a later control pass switched an off element on.
+        A ride-through keeps a reading only for an element that is on, and the
+        relay can go off during a ride; without a fresh read the cached
+        condition kept a ridden input open and a later control pass switched
+        an off element on.
         """
-        if self._eco_holds_configured() and (
-            self._eco_input_missing_since or self._startup_grace_active
-        ):
+        if self._eco_holds_configured() and self._eco_input_missing_since:
             self._refresh_eco_entities()
             self._recompute_eco_condition()
 

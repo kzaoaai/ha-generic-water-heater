@@ -498,24 +498,25 @@ source, including a battery overnight (`_is_smart_eco_enforcing` needs `_has_eco
 Do not reuse the legacy `eco_entity` / `eco_value` keys: v4 migration turns those into a template.
 
 Two timings soften the entities (wh-12, 2026-12-13; AA chose fields over a checkbox, 0 = off and
-the default). `utility_hold_seconds`: the utility counts only after reading active that long
-(`_utility_held`); leaving it is immediate. It is counted as held at once only while the relay
-reads on and the reading is the first definite one since the load or comes inside the startup
-grace (`trust`), so it can keep an element on and never switch one on; without that a restart or
-a reload with the utility carrying a heating tank cycled the relay, and with the relay test left
-out a reload inside a hold started heat (review). `eco_input_dropout_seconds`: a surplus or utility
-entity that reads unavailable or unknown keeps its last definite reading for that long, counted
-from when it went (`_eco_input_reading`). Only a reading seen since this heater loaded is kept, so
-a restart rides through nothing; an inactive last reading allows nothing. Memory is keyed by
-(entity, active state), because one power-source sensor can be both surplus and utility. A
-ridden-through utility keeps a hold already earned and earns none. A definite "off" right after a
-ride-through is not the surplus leaving (`riding`, no lockout, as at 0). One timer
-(`_eco_hold_timer`) wakes at the next deadline. The template term is untouched. Second review:
-`trust` is applied at every read, not only at the rise, and the inputs are read once more as the
-grace ends, because the relay can report on after the utility; and a ridden reading counts only
-while the relay reads on, re-read at every relay flip during a ride or the grace
-(`_eco_holds_relay_changed`), because a draw during a ride otherwise switched an off element on
-against an unavailable input. All of it is skipped while both fields are 0.
+the default; three review rounds). `utility_hold_seconds`: the utility counts only after reading
+active that long (`_utility_held`); leaving it is immediate. A tank already heating on it is
+credited at once, never a cold one: after a reload, at the first definite reading if the relay
+reads on (`trust`); after a real start, once, as the grace ends, if the relay reads on then
+(`_async_startup_grace_expired`). Not during the grace: relays replay on and off as they reconnect,
+and a credit given at a replayed ON lifted a park the grace then kept lifted. Without the credit a
+hold longer than the grace parked a heating tank and started it again at every restart; credited
+at the first read with no relay test, a reload inside a hold started heat.
+`eco_input_dropout_seconds`: a surplus or utility entity that reads unavailable or unknown keeps
+its last definite reading for that long, counted from when it went (`_eco_input_reading`), and only
+while the relay reads on: a ride-through keeps heat going, never starts it. Once the relay is seen
+off the reading is spent until a definite one arrives, and every relay flip during a ride re-reads
+the inputs (`_eco_holds_relay_changed`), because the eco condition is cached: a draw during a ride
+otherwise switched an off element on, and a relay back from unavailable reading on reopened a ride.
+Only a reading seen since the load is kept (a restart rides through nothing). Memory is keyed by
+(entity, active state): one power-source sensor can be both surplus and utility. A ridden utility
+keeps a hold already earned and earns none. A definite "off" right after a ride is not the surplus
+leaving (`riding`, no lockout, as at 0). One timer (`_eco_hold_timer`) wakes at the next deadline.
+All of it is skipped while both fields are 0; the template term is untouched.
 
 The two switches are **views** onto the water heater, which owns and restores their state from
 its own `eco_use_utility` / `surplus_boost_enabled` attributes. They are not RestoreEntity: two
