@@ -90,6 +90,24 @@ a client that sends back the mode it read is not a person choosing it, and throu
 would drop a wall-switch performance run's deadline and lift a load shed. A parked tank reports OFF,
 so OFF repeated changes only the target, and electric is the person's choice, pause and all.
 
+`set_operation_mode` itself applies the same test since 2026-12-13 (wh-3): a mode equal to the one
+in force lifts no shed and retries no stale reading. Dashboards, HomeKit, timed automations and the
+load balancer's fallback restore of a saved mode still in force all send one back; on the generator
+budget the shed lift started a 2 kW element against the balancer. `mode_changes` is read on entry,
+before a disinfection cycle is ended (that can put the mode back to the one asked for). `turn_on`
+lifts the shed and retries the reading itself, so ON is always a person. Not changed: a repeat of
+`performance` still clears a wall-switch performance run's deadline (`_clear_manual_performance_bound`
+runs before the test).
+
+"Satisfied", for the two bypasses that end on it (a person's ON, `manual_on_wait_idle`, and "Off
+until target"), is `_tank_satisfied()` since 2026-12-13 (wh-26): mode electric or performance, not
+shed, a reading that is not lost, control no longer asking for heat (commanded state not ON, no
+deferred ON, no fleet hold) and a relay that reads off. It was 60 s of `hvac_action == "idle"`, and
+idle only means the relay does not read on: an ON held back by `min_off_duration` (120 s upstairs)
+or the stagger read as a tank at target, the bypass ended, the gate parked the tank and the ON was
+dropped. Deliberately not a comparison with the target: inside the hysteresis band control has
+decided not to heat, and a comparison would keep Smart Eco off until the tank cooled and reheated.
+
 ### A load shed is not a satisfied tank
 
 `hvac_action` reports `off` only when the *operation mode* is off. A shed deliberately leaves the
@@ -211,8 +229,8 @@ the first draft broke in its simpler form:
   starts neither the lost-reading warning nor the "sensor unavailable" repair.
 - **It ends two ways only.** A reading that has moved from the stuck value
   (`_async_sensor_changed`), or a person asking for heat (`_retry_stale_reading`, from
-  `async_set_operation_mode` with a heating mode and from `async_turn_on`, before its Always ON
-  return). The second exists because the hold keeps the element off, and a tank that is not heated
+  `async_set_operation_mode` with a heating mode that differs from the one in force (wh-3) and
+  from `async_turn_on`, before its Always ON return). The second exists because the hold keeps the element off, and a tank that is not heated
   and sits at room temperature may not move half a degree for days: the owner who changed the
   battery, or reset a breaker that made a dead element look like a dead sensor, could not get heat
   back, and a restart restores the hold. It is another try, not a pardon: the number it was stuck on
@@ -656,7 +674,12 @@ move. Any new entity goes through it.
 
 The temperature sensor or the heater switch unavailable for `OUTAGE_REPAIR_AFTER` (10 min) raises a
 repair that clears itself on return; a disinfection give-up raises one that clears when a cycle
-starts or the policy changes. Short dropouts raise nothing: a relay here drops many times a day.
+starts or the policy changes. A configured eco input (surplus, utility, forecast, surplus power)
+that has no state, or reads unavailable or unknown, for the same 10 minutes raises
+`eco_input_missing` (wh-58), naming every input that is missing; it clears when all read again. Its
+watch begins at the end of a start (`async_at_started`), and its first look clears one an earlier
+load left, since the issue registry outlives a reload. A missing input already parked the tank (the
+safe direction), silently. Short dropouts raise nothing: a relay here drops many times a day.
 The failsafe warning is logged once per outage, not per report, and only once the reading has been
 missing for `FAILSAFE_WARN_AFTER` (2 min); the failsafe itself still acts at once. On a restart a
 late-loading sensor goes unavailable, unknown, then reads, about a minute later (seen 2026-11-08),
@@ -987,9 +1010,9 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
     cancel it (`async_will_remove_from_hass` is not called on an abort): it fires when the wait
     ends and raises on `hass` being None. No relay is commanded. A reviewer's forced repro; whether the
     other timers armed during setup share this was not checked.
-  - Switching the legionella sensor off in the options while a cycle runs looks unhandled (read,
-    not tested): the select and the sensor go, the heater restores the policy and the cycle, and
-    nothing can complete it before the give-up bound.
+  - Fixed 2026-12-13 (wh-31): switching the legionella sensor off ends the policy and a running
+    cycle ("sensor disabled") on the reload, through `_disinfection_possible()` (Celsius and the
+    sensor on), and removes the select and the four legionella sensors from the registry.
   - `believed_on` carried across a reload is not corrected when the switch is found off on the way
     back, whatever `DepartedAnchor`'s docstring says: that heater's next switch-on is admitted
     without a new anchor, so a sibling can follow it sooner than the stagger by the length of the
