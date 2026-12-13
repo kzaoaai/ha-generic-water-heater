@@ -95,9 +95,10 @@ in force lifts no shed and retries no stale reading. Dashboards, HomeKit, timed 
 load balancer's fallback restore of a saved mode still in force all send one back; on the generator
 budget the shed lift started a 2 kW element against the balancer. `mode_changes` is read on entry,
 before a disinfection cycle is ended (that can put the mode back to the one asked for). `turn_on`
-lifts the shed and retries the reading itself, so ON is always a person. Not changed: a repeat of
-`performance` still clears a wall-switch performance run's deadline (`_clear_manual_performance_bound`
-runs before the test).
+lifts the shed and retries the reading itself, so ON is always a person. A repeat of `performance`
+during a wall-switch run keeps its deadline and does not write `performance` over the `electric`
+the promotion left in `smart_eco_last_heating_mode` (`repeat_of_bounded_run`, 2026-12-13): it made
+the run unbounded.
 
 "Satisfied", for the two bypasses that end on it (a person's ON, `manual_on_wait_idle`, and "Off
 until target"), is `_tank_satisfied()` since 2026-12-13 (wh-26): mode electric or performance, not
@@ -286,8 +287,9 @@ the eco gate brought it back after every park. It is now bounded by
 `manual_performance_until` and restored as a deadline, never restarted), checked by a timer and at
 the top of every control pass, and the promotion writes `electric` to `smart_eco_last_heating_mode`.
 Two exceptions, each pinned by a test: a disinfection cycle owns its `performance` and that field, so
-a flip during a cycle sets no bound and writes nothing; and any `set_operation_mode` clears the
-bound, because `performance` a person chooses as the mode is deliberate and stays unbounded. A new
+a flip during a cycle sets no bound and writes nothing; and any `set_operation_mode` that changes the
+mode clears the bound, because `performance` a person chooses as the mode is deliberate and stays
+unbounded (a repeat of the mode in force does not; see the Smart Eco section). A new
 path into `performance` that is not a person choosing it needs the same treatment.
 
 ### Power balancing is not this integration's job (since 2.0.0)

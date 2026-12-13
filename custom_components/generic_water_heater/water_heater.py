@@ -903,8 +903,15 @@ class GenericWaterHeater(
         mode_changes = operation_mode != self._current_operation
 
         # Any mode a person sets replaces a wall-switch performance run and its
-        # bound; the promotion itself re-arms the bound after this call.
-        self._clear_manual_performance_bound()
+        # bound; the promotion itself re-arms the bound after this call. A
+        # repeat of the mode in force is not a person choosing it: a dashboard
+        # or HomeKit sending back `performance` during a wall-switch run made
+        # the run unbounded, the integration's worst failure mode.
+        repeat_of_bounded_run = (
+            not mode_changes and self._manual_performance_until is not None
+        )
+        if not repeat_of_bounded_run:
+            self._clear_manual_performance_bound()
 
         if operation_mode in (STATE_ELECTRIC, STATE_PERFORMANCE) and mode_changes:
             # The one way out of a stale-reading hold besides the reading
@@ -925,8 +932,11 @@ class GenericWaterHeater(
         if operation_mode in (STATE_ELECTRIC, STATE_PERFORMANCE):
             if mode_changes:
                 self._clear_load_shed("set_operation_mode")
-            self._smart_eco_last_heating_mode = operation_mode
-            self._runtime["smart_eco_last_heating_mode"] = operation_mode
+            if not repeat_of_bounded_run:
+                # The promotion wrote electric here; a repeated performance
+                # written over it would come back unbounded from an eco park.
+                self._smart_eco_last_heating_mode = operation_mode
+                self._runtime["smart_eco_last_heating_mode"] = operation_mode
 
         is_heating_boundary_change = (
             operation_mode == STATE_OFF

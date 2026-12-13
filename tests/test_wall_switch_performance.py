@@ -201,9 +201,15 @@ async def test_performance_a_person_chooses_is_not_bounded(hass, world):  # noqa
     assert upstairs.state == STATE_PERFORMANCE
 
 
-async def test_choosing_a_mode_replaces_the_run_and_its_deadline(hass, world):  # noqa: F811
+async def test_a_repeated_performance_keeps_the_run_bounded(hass, world):  # noqa: F811
+    """A dashboard or HomeKit sending back the mode it read is not a person
+    choosing performance: before, it dropped the deadline and wrote
+    performance over the electric the promotion left for the eco gate, so the
+    run became unbounded."""
     upstairs = await hot_tank(hass)
     await wall_on(hass)
+    deadline = attrs(hass)["manual_performance_until"]
+    assert deadline is not None
 
     await hass.services.async_call(
         "water_heater",
@@ -212,6 +218,29 @@ async def test_choosing_a_mode_replaces_the_run_and_its_deadline(hass, world):  
         blocking=True,
     )
     await hass.async_block_till_done()
+
+    assert attrs(hass)["manual_performance_until"] == deadline
+    assert upstairs._manual_performance_timer is not None
+    assert upstairs._smart_eco_last_heating_mode == STATE_ELECTRIC
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(days=2))
+    await hass.async_block_till_done()
+    assert upstairs.state != STATE_PERFORMANCE
+
+
+async def test_choosing_a_mode_replaces_the_run_and_its_deadline(hass, world):  # noqa: F811
+    """A mode that differs is a person: electric, then performance, is
+    performance chosen and unbounded."""
+    upstairs = await hot_tank(hass)
+    await wall_on(hass)
+
+    for mode in (STATE_ELECTRIC, STATE_PERFORMANCE):
+        await hass.services.async_call(
+            "water_heater",
+            "set_operation_mode",
+            {"entity_id": UPSTAIRS, "operation_mode": mode},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
 
     assert attrs(hass)["manual_performance_until"] is None
     assert upstairs._manual_performance_timer is None
