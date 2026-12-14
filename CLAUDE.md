@@ -870,6 +870,17 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 
 ## Open items
 
+- **Energy review fixes (4.8.0): released 2026-12-13, live since the 2026-12-14 00:53 UTC
+  restart, configured, not yet seen working.** From the 2026-12-13 review of the three energy
+  integrations (report and decisions outside this repo, in the owner's homeassistant folder);
+  wh-2, wh-3, wh-12, wh-26, wh-31, wh-58 and the wh-40 harness, one commit each, then several
+  Opus review rounds. Installed through HACS (all 24 files checked against the tag). The restart
+  that loaded it logged nothing from this integration, raised no repair and operated neither
+  relay. wh-12's timings were set on both heaters on 2026-12-14: `utility_hold_seconds` 45,
+  `eco_input_dropout_seconds` 90 (read back; no other option changed). To see on hardware: wh-2,
+  wh-3, wh-12, wh-26 and the repeat-performance bound show only when a tank heats, a mode is
+  sent, or Use Utility is on through a utility period.
+
 - **Surplus fit (4.7.0, written 2026-11-23): released, loaded, configured, and seen working on
   its first day.** Released as v4.7.0 on 2026-11-23 and installed on the owner's install the same day
   (every file checked against the release); loaded at the 2026-11-24 restart with no errors, and
