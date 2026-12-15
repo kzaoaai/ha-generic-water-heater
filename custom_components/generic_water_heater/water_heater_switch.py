@@ -987,6 +987,23 @@ class SwitchControlMixin:
 
         smart_eco_active = self._is_smart_eco_enforcing()
 
+        if (
+            self._disinfecting
+            and self._current_operation == STATE_ELECTRIC
+            and not self._startup_grace_active
+        ):
+            # A cycle that began inside a start's grace and waits for eco left
+            # the restored mode alone (_async_evaluate_disinfection); this is
+            # where it takes PERFORMANCE, and the gate below judges it. Here
+            # and not once at the grace's end: a reload inside the grace drops
+            # that timer, the reloaded heater gets no grace, and the cycle sat
+            # at electric, heating to the normal target and banking no hold,
+            # until the 3-day give-up (a reviewer's repro). No other path
+            # leaves a cycle at electric: a person's electric ends the cycle,
+            # and a wall-switch run writes nothing during one.
+            self._debug_log("disinfection: a deferred cycle takes performance")
+            self._current_operation = STATE_PERFORMANCE
+
         # Smart Eco parks the mode at OFF while it blocks, and only its own
         # restore branch below ever lifts that. Turn Smart Eco off at that
         # moment -- or restart into it -- and the branch never runs, leaving a

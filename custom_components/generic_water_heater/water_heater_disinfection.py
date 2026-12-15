@@ -12,6 +12,7 @@ from . import (
     DISINFECTION_GIVE_UP_DAYS,
     LEGIONELLA_BYPASS_ECO_MODES,
     LEGIONELLA_MODE_OFF,
+    LEGIONELLA_MODE_UNTIL_DISINFECTED,
     LEGIONELLA_MODES,
     LEGIONELLA_ONE_SHOT_MODES,
 )
@@ -68,6 +69,34 @@ class DisinfectionMixin:
             self._end_disinfection("policy turned off")
             await self._async_control_heating()
         else:
+            if (
+                mode == LEGIONELLA_MODE_UNTIL_DISINFECTED
+                and self._current_operation == STATE_OFF
+                and self._smart_eco_pause_reason == "manual_off_timer"
+            ):
+                # "Once (eco)" asks for a cycle that waits for the eco
+                # condition, and only an enforcing policy can make it wait. A
+                # manual OFF had paused the policy, so on 2026-12-15 the cycle
+                # chosen right after one ran at once, at night, on no surplus:
+                # the pause outranked the "(eco)". Turning a tank off is the
+                # usual way to stop it before choosing again, so choosing
+                # "(eco)" ends that pause and gives the tank back to the gate,
+                # which then treats the OFF as its own park; the countdown would
+                # have handed it back within hours anyway. Only the timed OFF
+                # pause. "On until next manual control" is a lasting stop, and
+                # clearing it handed the tank to eco for good once the cycle
+                # ended (a reviewer's repro), so that one is left as it was. A
+                # tank a person switched on keeps its pause, and a standing
+                # "As needed (eco)" does not start on a tank switched off by
+                # hand, so it has no pause to clear.
+                self._debug_log(
+                    "disinfection: %s ends the manual pause (%s) so the cycle waits for eco",
+                    mode,
+                    self._smart_eco_pause_reason,
+                )
+                # Published by the control pass the cycle's start runs next;
+                # a one-shot always starts here, the gate now judging the OFF.
+                self._clear_smart_eco_pause_state()
             # Choosing a policy IS a person asking for heat, so it outranks a
             # mode nobody has touched since. The interval lapsing later is not.
             await self._async_evaluate_disinfection(user_request=True)
@@ -160,7 +189,31 @@ class DisinfectionMixin:
         self._disinfection_started_at = dt_util.utcnow().isoformat()
         # Zeroed by _end_disinfection; a shed already running starts counting now.
         self._note_shed_changed()
-        self._current_operation = STATE_PERFORMANCE
+        # Inside a start's grace a false eco condition is not trusted yet, so
+        # the control pass keeps whatever mode it finds instead of parking it
+        # (see the grace in _async_control_heating). PERFORMANCE written here
+        # would be that mode, and a cycle that waits for eco would heat on a
+        # condition nobody had read: on 2026-12-15 two tanks heated through a
+        # night after a start, one from a standing policy whose interval had
+        # lapsed and one a person chose. So a cycle that waits for eco leaves
+        # the restored mode alone until the grace ends, and the control pass
+        # then hands it PERFORMANCE for the gate to judge (the handover in
+        # _async_control_heating). Deferred even when the condition reads true: a true reading
+        # can turn false inside the grace, and the grace would then keep
+        # PERFORMANCE heating with nothing to park it. The cost is a tank
+        # restored at electric heating to its normal target for the rest of
+        # the grace. A cycle that does not wait for eco stands it down below
+        # and starts at once, as before. The grace term is not pinned by a
+        # test: outside the grace the control pass's handover promotes a
+        # deferred electric at once, so the result would be the same. It
+        # keeps the start outside the grace exactly as it was.
+        waits_for_grace = (
+            self._startup_grace_active
+            and self._is_smart_eco_enforcing()
+            and self._legionella_mode not in LEGIONELLA_BYPASS_ECO_MODES
+        )
+        if not waits_for_grace:
+            self._current_operation = STATE_PERFORMANCE
         # Carry the request across the nightly eco gap: the eco gate parks the
         # mode at OFF and restores this value when the condition returns.
         self._smart_eco_last_heating_mode = STATE_PERFORMANCE

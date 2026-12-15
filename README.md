@@ -757,6 +757,15 @@ It deliberately **does not outrank anything**:
   `off` from a deliberate one. A cycle
   started from `off` returns the tank to `off`, not to `electric` — otherwise, with no eco gate left,
   it would quietly hold its target on grid for ever after a cycle you thought was one-shot.
+- **`Once (eco)` after switching a tank off waits for eco (4.8.1).** Switching a tank off pauses
+  Smart Eco for its resume delay, and with the policy paused the "(eco)" had nothing to wait for:
+  the cycle ran at once, on any source. Choosing `Once (eco)` on a tank that is `off` now ends that
+  timed pause, so the cycle waits for the eco condition and the tank goes back to Smart Eco when it
+  ends. Not with Smart Eco set to `On until next manual control`, whose stop is meant to last: there
+  the cycle still runs at once. On a tank you switched on, `Once (eco)` also runs at once.
+- **After a Home Assistant start (4.8.1)**, a cycle that waits for eco does not heat during the
+  first minutes, while the eco condition cannot be judged yet. A tank found heating keeps heating to
+  its normal target; the cycle takes over when that window ends.
 
 **Taking the tank back ends the cycle.** Changing the operation mode yourself — or turning the tank
 off, at the wall or in the UI — stops the cycle and sets the policy to `Off`, so a standing

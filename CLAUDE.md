@@ -340,6 +340,19 @@ Switch flips in that window are not manual intent. Only a real start gets the wi
 config-entry reload has its sources loaded. Without this, every restart switched heating tanks off
 because the template's source entities did not exist yet.
 
+A disinfection cycle that waits for eco does not write PERFORMANCE inside the grace (4.8.1). The
+grace keeps whatever mode it finds, so a cycle started there (a standing policy whose interval
+lapsed, or "Once (eco)" chosen a minute after a start) had PERFORMANCE kept with the condition
+false: on 2026-12-15 two tanks heated at night that way. The start now leaves the restored mode
+alone when the grace is active, the policy is enforcing and the cycle is not a bypass one, and the
+control pass hands a disinfecting tank found at electric PERFORMANCE once no grace is active,
+before the eco block judges it. That handover is in every control pass, not once at the grace's
+end: a reload inside the grace drops the grace's timer and the reloaded heater gets none, and a
+one-shot at the end left the cycle at electric, heating to the normal target and banking no hold
+(a review's repro). A tank restored at OFF needs no handover: the gate restores
+`smart_eco_last_heating_mode`, which the start set to PERFORMANCE. The cost: a tank restored at
+electric heats to its normal target for the rest of the grace before the cycle takes over.
+
 The boost's inputs are carried through the same window (4.6.7). The grace kept the mode, but the
 boost needs `_surplus_active`, and a surplus entity that is missing, unavailable or inside its own
 delay reads inactive: a tank above its normal target plus hot tolerance was "satisfied" at load, so
@@ -457,6 +470,16 @@ stored copy (`HeaterStoredData.cycle_shed_s`), which a restore prefers; downtime
 There is deliberately no service or button that records a disinfection by hand. It would reset
 the risk clock with no heat behind it, which is the false "safe" this model refuses everywhere
 else. The manual reset is a real cycle: choose `Once`. (Asked for and declined 2026-11-14.)
+
+Choosing "Once (eco)" on a tank at OFF ends a timed manual pause (`manual_off_timer`) first
+(4.8.1). A manual OFF pauses Smart Eco, and with the policy not enforcing the "(eco)" had nothing
+to wait for: on 2026-12-15 the cycle chosen seconds after an OFF ran at once, at night. With the
+pause gone the gate treats the OFF as its park, so the cycle waits for the condition and the tank
+returns to electric under eco when it ends. Deliberately not `until_manual` ("On until next manual
+control"): that is a lasting stop, and clearing it handed the tank to eco for good once the cycle
+ended (a review's repro), so there "Once (eco)" still runs at once, as before. Open: "Once (eco)"
+on a tank a person switched ON (`manual_on_wait_idle`, or electric under a timed pause) also runs
+at once with no eco wait; that pause ends only on a satisfied tank, which PERFORMANCE never is.
 
 A cycle that stands eco down (`_off_until_target_for_disinfection`) is bounded by
 `DISINFECTION_BYPASS_HOURS` (8 h, 4.6.1), not `smart_eco_manual_off_resume_hours`: at 3 h a 200 L /
@@ -869,6 +892,16 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 ---
 
 ## Open items
+
+- **"(eco)" cycles wait for eco after a start and after a manual OFF (4.8.1), written
+  2026-12-15, not released yet.** From that night on the owner's install: both tanks heated in
+  PERFORMANCE at night with no surplus, one from a standing policy that started inside the grace of
+  a 03:26 local start, one from "Once (eco)" chosen after a manual OFF had paused Smart Eco. See the
+  grace and disinfection sections. Mutation-tested (every new guard caught but the defer's grace
+  term, which the handover makes redundant and the comment says so), reviewed by an Opus worker
+  twice. To see on hardware: after a restart with a lapsed "As needed (eco)" interval and no
+  surplus, the tank stays parked; "Once (eco)" chosen right after a manual OFF shows `Blocked by
+  eco condition` with no pause.
 
 - **Energy review fixes (4.8.0): released 2026-12-13, live since the 2026-12-14 00:53 UTC
   restart, configured, not yet seen working.** From the 2026-12-13 review of the three energy
