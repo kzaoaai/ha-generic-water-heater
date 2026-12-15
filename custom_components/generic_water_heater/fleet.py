@@ -232,6 +232,23 @@ def surplus_fits(reading: SurplusReading, draw_w: float | None) -> bool:
     return reading.spare_w >= draw * (1 + SURPLUS_FIT_MARGIN)
 
 
+def surplus_trial(reading: SurplusReading, draw_w: float | None) -> bool:
+    """Whether a start on this reading is a probe of a held-back array.
+
+    That is a start the number alone would refuse, let in only because the
+    source says the array could make more. When it fails, nothing has been
+    learned but that this heater did not fit, and the same full pack will say
+    "held back" again the moment the load is gone (2026-12-15: three tries in
+    80 minutes, each ended by the detector after about two). The heater counts
+    such a failure toward its doubling wait (water_heater_surplus.py).
+    """
+    # No reading at all fits by itself (surplus_fits): that start is taken on
+    # trust, not as a probe.
+    return reading.curtailed and not surplus_fits(
+        SurplusReading(reading.spare_w), draw_w
+    )
+
+
 @dataclass
 class FleetMember:
     """One water heater instance as the fleet sees it."""

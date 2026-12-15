@@ -668,8 +668,40 @@ it:
   (`surplus_boost_locked_until`), so the eco gate and the boost close for that heater and the
   ordinary control pass turns it off as its own echo. Term: `SURPLUS_FIT_LOCKOUT` (15 min) after
   a run of 10 minutes or more; `SURPLUS_BOOST_LOCKOUT` after a shorter one, doubled per
-  consecutive failure up to `SURPLUS_FIT_LOCKOUT_MAX`, the count cleared by a lasting run or by
-  the surplus leaving. A restore still clamps to one `SURPLUS_BOOST_LOCKOUT`.
+  consecutive failure up to `SURPLUS_FIT_LOCKOUT_MAX` (`_count_failed_start`) when the start was
+  a probe (below). Since 4.8.2 a start the number said would fit waits the one lockout each time
+  (4.7.0 doubled it within one surplus): the number is asked again before the next start. A
+  restore still clamps to one `SURPLUS_BOOST_LOCKOUT`, and the count is not restored, so a
+  restart starts the doubling again.
+- **A failed probe counts however it ends (4.8.2).** A start the number alone would refuse,
+  let in only on `curtailed` (`fleet.surplus_trial`, judged at the heater's fresh admission, so
+  a stagger retry on the claim keeps it while the claim lasts, which any relay report reading off
+  ends, an attribute update included; kept in `_surplus_trial` with `_surplus_admitted_at` until
+  the run ends: `_end_surplus_run` where the relay goes off or reads off, the surplus edge, the
+  fit's release), counts as
+  a failed start when its surplus leaves within `SURPLUS_BOOST_SHORT_RUN` too, not only when
+  the fit takes it back. On the owner's
+  install the detector withdraws the surplus about two minutes into a failed probe, before
+  the fit's 150 s release for a heater alone, so the doubling never engaged and the surplus
+  leaving reset the count: on 2026-12-15 one tank was tried at 11:58 and 12:34, about two
+  minutes of 1850 W from the pack each time, every 30 minutes for as long as the pack sat
+  full. The count is per heater and no longer reset by the surplus leaving (that detector
+  withdraws and re-announces it around every probe); a run on the surplus that lasts
+  `SURPLUS_BOOST_SHORT_RUN` from its fresh admission resets it, however it ends
+  (`_note_lasting_run`: the surplus leaving, the fit, or the relay going off at the tank's
+  target or at the wall; a review found the last missing). Measured from the admission, not the
+  fleet's claim: a claim adopted when utility heat becomes the surplus's is dated from the
+  element's start, and a minute on the surplus read as half an hour; and an admission is
+  forgotten when the utility takes the heat over (`_sync_surplus_claim`). Where a run is also
+  tested for being short (the surplus edge, the fit's release) it gets one verdict, from the
+  start that test uses: from the admission alone, a run held by the stagger, or whose first ON
+  the relay ignored, was both lasting and short, and the reset undid the failure just counted. A run the fit took back is
+  judged at that release, so a minimum on-time holding the relay past ten minutes is not a run
+  that lasted. A run adopted after a reload is not judged at all (the reload started the count
+  again). A failure more than `SURPLUS_FIT_LOCKOUT_MAX` after the last wait ended starts it at
+  one (yesterday's last probe says nothing about this
+  morning). A short run let in on a number that fitted (the 4.6.8 case) still waits one
+  `SURPLUS_BOOST_LOCKOUT` and neither counts nor resets.
 - **A released heater stays counted until its relay is off** (`mark_surplus_releasing`). With a
   `min_on_duration` the OFF is held back; dropping the claim at once left a load nobody was
   counted for, the reading stayed short, and the sibling was released after it (review, twice
@@ -893,8 +925,19 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 
 ## Open items
 
+- **A failed probe of a held-back array waits longer each time (4.8.2), written and released
+  2026-12-15.** Mutation-tested (every new guard caught but two the code comments call
+  equivalent), reviewed by an Opus worker three times; the third round's fixes were
+  mutation-tested, not reviewed again. From that day on the owner's install: a tank at 21 C was tried on
+  `curtailed` with 0 to 500 W read against its 1850 W element, every half hour, each try ended
+  by the detector after about two minutes. See "Surplus heat has to fit the surplus". To see
+  on hardware: on a full pack with little hidden array, a tank's tries are 30, 60 and 120
+  minutes apart, `surplus_boost_locked_until` shows the growing wait, and a run that lasts
+  brings the next wait back to 30.
+
 - **"(eco)" cycles wait for eco after a start and after a manual OFF (4.8.1), written
-  2026-12-15, not released yet.** From that night on the owner's install: both tanks heated in
+  2026-12-15, released the same day and installed through HACS (all 24 files checked against
+  the tag); whether Home Assistant has restarted onto it was not checked.** From that night on the owner's install: both tanks heated in
   PERFORMANCE at night with no surplus, one from a standing policy that started inside the grace of
   a 03:26 local start, one from "Once (eco)" chosen after a manual OFF had paused Smart Eco. See the
   grace and disinfection sections. Mutation-tested (every new guard caught but the defer's grace

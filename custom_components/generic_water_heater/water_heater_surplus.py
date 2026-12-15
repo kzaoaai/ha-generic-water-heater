@@ -1,5 +1,5 @@
 """Surplus boost and forecast pre-heat logic for GenericWaterHeater."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from homeassistant.components.water_heater import STATE_ELECTRIC
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import callback
@@ -259,22 +259,43 @@ class SurplusBoostMixin:
             )
         self._surplus_window_start = None
         self._boost_heating_since = None
-        # A new surplus is a new question: what failed to fit the last one
-        # says nothing about the next.
-        self._surplus_fit_failures = 0
-        if (
+        trial = self._surplus_trial
+        # Judged once, by the start the short-run test uses (the relay's own
+        # ON, or the surplus arriving). Measured from the admission as well,
+        # a run held by the stagger before its relay came on was both a run
+        # that lasted and a short one, and the reset undid the count the
+        # lockout below then started again at one (review).
+        short = (
             surplus_was_heating
             and left
             and started is not None
             and now - started < SURPLUS_BOOST_SHORT_RUN
-        ):
-            self._surplus_boost_locked_until = now + SURPLUS_BOOST_LOCKOUT
+        )
+        if not short:
+            self._note_lasting_run(now)
+        self._surplus_trial = False
+        self._surplus_admitted_at = None
+        # The surplus leaving does not start the failure count again (it did
+        # until 4.8.2). A battery-judged detector withdraws the surplus after
+        # every failed probe and announces it again once the pack is full and
+        # quiet, so a count kept per surplus never passed one: on 2026-12-15 a
+        # tank was tried at 11:58 and 12:34, two minutes each, and each time
+        # waited the first 30 minutes.
+        if short:
+            # A probe that failed waits longer each time (_count_failed_start).
+            # Any other short run waits the one lockout, as since 4.6.8: it
+            # was let in on a number that said it fitted, and that number
+            # will say so again only when it is true.
+            lockout = (
+                self._count_failed_start(now) if trial else SURPLUS_BOOST_LOCKOUT
+            )
+            self._surplus_boost_locked_until = now + lockout
             self._surplus_lock_reason = "short"
             if self._surplus_boost_lockout_timer is not None:
                 self._surplus_boost_lockout_timer()
             self._surplus_boost_lockout_timer = async_call_later(
                 self.hass,
-                SURPLUS_BOOST_LOCKOUT.total_seconds(),
+                lockout.total_seconds(),
                 self._async_surplus_boost_lockout_ended,
             )
             self._debug_log(
@@ -282,6 +303,67 @@ class SurplusBoostMixin:
                 int((now - started).total_seconds()),
                 self._surplus_boost_locked_until.isoformat(),
             )
+
+    def _count_failed_start(self, now: datetime) -> timedelta:
+        """Count a start that failed, and return how long this heater waits.
+
+        SURPLUS_BOOST_LOCKOUT, doubled for each failure before it in a row, up
+        to SURPLUS_FIT_LOCKOUT_MAX. "In a row" ends with a run that lasts
+        (_count_lasting_run) or when this failure comes more than
+        SURPLUS_FIT_LOCKOUT_MAX after the last wait ended: by then the sun, the
+        pack or the house has changed, and the next morning's first probe must
+        not wait two hours for the last one of the afternoon before.
+        """
+        if (
+            self._surplus_fit_failed_until is not None
+            and now - self._surplus_fit_failed_until > SURPLUS_FIT_LOCKOUT_MAX
+        ):
+            self._surplus_fit_failures = 0
+        self._surplus_fit_failures += 1
+        lockout = min(
+            SURPLUS_BOOST_LOCKOUT * 2 ** (self._surplus_fit_failures - 1),
+            SURPLUS_FIT_LOCKOUT_MAX,
+        )
+        self._surplus_fit_failed_until = now + lockout
+        return lockout
+
+    @callback
+    def _end_surplus_run(self, now: datetime) -> None:
+        """The element is off, or about to be: its run on the surplus is over.
+
+        Called where the relay goes off, or reads off (the tank at its
+        target, a person, a shed). A run that lasted fitted
+        (_note_lasting_run): without this, a probe that heated a tank to its
+        target on a sunny day left the count where it was, and the next probe
+        that failed waited twice as long. The verdicts are spent either way:
+        heat the fit is not asked about (the utility, a template, a boost with
+        the policy off) must not inherit them. A run the fit took back was
+        judged by that release, which spent them already.
+        """
+        self._note_lasting_run(now)
+        self._surplus_trial = False
+        self._surplus_admitted_at = None
+
+    def _note_lasting_run(self, now: datetime) -> None:
+        """Start the failure count again if this run fitted.
+
+        A run fitted when SURPLUS_BOOST_SHORT_RUN has passed since the fit
+        admitted it (`_surplus_admitted_at`). Not since the fleet's claim: a
+        claim adopted when utility heat becomes the surplus's is dated from
+        the element's own start, and a minute on the surplus then read as a
+        run of half an hour (review). A run adopted after a reload is not
+        judged at all; the reload started the count again anyway.
+        """
+        if (
+            self._surplus_admitted_at is not None
+            and now - self._surplus_admitted_at >= SURPLUS_BOOST_SHORT_RUN
+        ):
+            self._count_lasting_run()
+
+    def _count_lasting_run(self) -> None:
+        """A run on the surplus outlasted SURPLUS_BOOST_SHORT_RUN: it fitted."""
+        self._surplus_fit_failures = 0
+        self._surplus_fit_failed_until = None
 
     @callback
     def _note_boost_heating(self, now: datetime, *, came_on: bool) -> None:
@@ -436,6 +518,10 @@ class SurplusBoostMixin:
             and self._element_reads_on()
             and self._last_commanded_switch_state == STATE_OFF
         ):
+            # Heat that no longer hangs on the surplus (the utility came):
+            # the run the fit admitted is over, and a later adoption is not
+            # that run (review).
+            self._surplus_admitted_at = None
             self._fleet.release_surplus(self._entry_id, now)
 
     @callback
@@ -519,17 +605,31 @@ class SurplusBoostMixin:
         says waiting.
         """
         since = self._fleet.surplus_drawing_since(self._entry_id)
-        if since is None or now - since < SURPLUS_BOOST_SHORT_RUN:
-            # And twice as long each time it fails again on this surplus: a
-            # held-back array goes on saying "more is there" without saying
-            # how much (SURPLUS_FIT_LOCKOUT_MAX).
-            self._surplus_fit_failures += 1
-            lockout = min(
-                SURPLUS_BOOST_LOCKOUT * 2 ** (self._surplus_fit_failures - 1),
-                SURPLUS_FIT_LOCKOUT_MAX,
+        trial = self._surplus_trial
+        # Judged and spent here: the relay this release turns off may be held
+        # on by a minimum on-time past SURPLUS_BOOST_SHORT_RUN, and that is not
+        # a run that lasted (_end_surplus_run when it opens). The trial's
+        # spend is not pinned: while the lockout set below runs nothing is
+        # heat on the surplus, and the next start is a fresh admission.
+        short = since is None or now - since < SURPLUS_BOOST_SHORT_RUN
+        # One verdict per run, as at the surplus edge. Not pinned: the claim's
+        # `since` and `_surplus_admitted_at` are both stamped at the
+        # admission, so here a short run cannot also read as a lasting one.
+        if not short:
+            self._note_lasting_run(now)
+        self._surplus_trial = False
+        self._surplus_admitted_at = None
+        if short:
+            # A probe of a held-back array waits twice as long each time it
+            # fails again: the array goes on saying "more is there" without
+            # saying how much. A start the number said would fit waits the
+            # one lockout (since 4.8.2; 4.7.0 doubled it too, within one
+            # surplus): the number is asked again before the next start, and
+            # it says "fits" again only when it is true.
+            lockout = (
+                self._count_failed_start(now) if trial else SURPLUS_BOOST_LOCKOUT
             )
         else:
-            self._surplus_fit_failures = 0
             lockout = SURPLUS_FIT_LOCKOUT
         # Counted until the relay is really off: _async_heater_turn_off drops
         # it, at once or when a minimum on-time lets the OFF through.

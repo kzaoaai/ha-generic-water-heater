@@ -59,11 +59,14 @@ SURPLUS_BOOST_LOCKOUT = timedelta(minutes=30)
 # within SHORT_RUN of starting waits the full LOCKOUT, like any short run.
 SURPLUS_FIT_LOCKOUT = timedelta(minutes=15)
 # A start the fit had to take back within SHORT_RUN waits LOCKOUT, and twice as
-# long each time it fails again on the same surplus, up to this. A full pack
-# with the array held back says "more is there" all afternoon without saying
-# how much: the second heater tried on it failed every 31 minutes in a
-# reviewer's simulation, two relay operations and about 20 Wh from the pack
-# each time. The count starts again with a run that lasts or a new surplus.
+# long each time it fails again, up to this. A full pack with the array held
+# back says "more is there" all afternoon without saying how much: the second
+# heater tried on it failed every 31 minutes in a reviewer's simulation, two
+# relay operations and about 20 Wh from the pack each time. Since 4.8.2 a probe
+# of a held-back array that the surplus leaving ends short counts too, and the
+# surplus leaving no longer starts the count again (a battery-judged detector
+# withdraws it after every failed probe: 2026-12-15). It starts again with a
+# run that lasts, or a failure more than this after the last wait ended.
 SURPLUS_FIT_LOCKOUT_MAX = timedelta(hours=2)
 # The distance to its goal given to a tank whose temperature cannot be read.
 SURPLUS_DISTANCE_UNKNOWN = 999.0

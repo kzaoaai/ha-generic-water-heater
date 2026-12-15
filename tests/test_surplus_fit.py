@@ -327,8 +327,9 @@ async def test_a_heater_overtaken_after_a_long_run_waits_the_shorter_time(hass, 
 async def test_a_failed_start_waits_twice_as_long_the_second_time(hass, world):  # noqa: F811
     """The 2026-11-21 supply again. A full pack goes on saying more is there
     without saying how much, so upstairs is tried, fails, and is tried again
-    when its wait ends. The second wait is an hour, not half; a new surplus
-    starts the count again."""
+    when its wait ends. The second wait is an hour, not half. The surplus
+    leaving does not start the count again (4.8.2): a battery-judged detector
+    withdraws it after every failed probe (test_surplus_trial_backoff.py)."""
     with freeze_time(T0) as frozen:
         await setup_pair(hass)
         supply = Supply(hass, pv=2800, house=800)
@@ -347,7 +348,7 @@ async def test_a_failed_start_waits_twice_as_long_the_second_time(hass, world): 
 
         hass.states.async_set(PV_EXCESS, STATE_OFF)
         await hass.async_block_till_done()
-        assert heater._surplus_fit_failures == 0
+        assert heater._surplus_fit_failures == 2
 
 
 async def test_with_a_minimum_on_time_only_the_last_heater_is_told_to_go(hass, world):  # noqa: F811

@@ -438,10 +438,21 @@ class GenericWaterHeater(
         # Why the surplus lockout is running: "short" (a short run,
         # _handle_surplus_edge) or "fit" (released by the fit). Label only.
         self._surplus_lock_reason: str | None = None
-        # Starts on this surplus that the fit had to take back within
-        # SURPLUS_BOOST_SHORT_RUN. Each one doubles the next wait; a run that
-        # lasts, or the surplus leaving, starts the count again.
+        # Failed probes in a row (_count_failed_start): a start let in on a
+        # held-back array (fleet.surplus_trial) that the fit took back, or
+        # whose surplus left, within SURPLUS_BOOST_SHORT_RUN. Each one doubles
+        # the next wait. A run that lasts starts the count again
+        # (_note_lasting_run), and so does a failure more than
+        # SURPLUS_FIT_LOCKOUT_MAX after the last wait ended
+        # (`_surplus_fit_failed_until`). Not restored: a restart or a reload
+        # starts it again.
         self._surplus_fit_failures = 0
+        self._surplus_fit_failed_until: datetime | None = None
+        # This run was let in as a probe, and when the fit admitted it. Set
+        # at a fresh admission, spent when the run ends: its surplus leaving,
+        # the fit taking it back, the relay going off or reading off.
+        self._surplus_trial = False
+        self._surplus_admitted_at: datetime | None = None
         # Published. Read for control in one place, stop-only (_heated_now).
         self._power_sensor = power_sensor
         self._attr_name = name
@@ -1289,7 +1300,10 @@ class GenericWaterHeater(
                 else None
             )
             if locked_until is not None and locked_until > dt_util.utcnow():
-                # No lockout is longer than SURPLUS_BOOST_LOCKOUT. A stamp
+                # No restored lockout is longer than SURPLUS_BOOST_LOCKOUT,
+                # though one set in running can be (a failed probe's doubling,
+                # up to SURPLUS_FIT_LOCKOUT_MAX): a restart shortens it and
+                # forgets the count, so the doubling starts again. A stamp
                 # further out than that (a clock that jumped, a hand-edited
                 # state) used to cost a boost; since 4.6.8 it would park
                 # normal heating for as long as it said.

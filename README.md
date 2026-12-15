@@ -235,8 +235,15 @@ Set `surplus_power_entity` and heat that depends on the surplus has to fit it:
 - **When the surplus runs short, the last heater started stops first** and the others carry on:
   spare power below −150 W for a minute (two and a half minutes for the last heater left, so it
   rides out a kettle). The heater that stopped waits 15 minutes before it asks again, or the
-  30-minute short-run lockout if it had been on for less than 10 minutes, doubled each time it
-  fails again on the same surplus (up to 2 hours).
+  30-minute short-run lockout if it had been on for less than 10 minutes.
+- **A failed try on a held-back array waits longer each time (4.8.2).** While the sensor says
+  `curtailed`, a heater the number alone would not admit is let in to find out. When that try
+  ends within 10 minutes, whether the fit stops it or the surplus entity goes inactive (a
+  battery-judged detector withdraws the surplus as the pack starts to discharge), the heater
+  waits 30, then 60, then 120 minutes before trying again. Each heater keeps its own count. A
+  run that lasts 10 minutes starts it again, and so does a failure more than 2 hours after the
+  last wait ended. The surplus going inactive does not reset it. A Home Assistant restart or an
+  options save shortens a longer wait to 30 minutes and starts the count again.
 - **`curtailed`.** A full battery makes the inverter hold the array back: more is available than is
   being used, by an amount nobody can measure, and the sensor reads about zero. A power sensor that
   says so (attribute `curtailed: true`) gets one heater admitted as a trial; a minute later the

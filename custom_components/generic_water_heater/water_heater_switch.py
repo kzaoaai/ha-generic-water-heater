@@ -17,7 +17,7 @@ from homeassistant.helpers import issue_registry as ir
 import homeassistant.util.dt as dt_util
 from . import DOMAIN, SMART_ECO_MODE_OFF_UNTIL_TARGET, celsius_system
 from .element_health import DRAW_W, below_any_cutout, to_watts
-from .fleet import ADMIT
+from .fleet import ADMIT, surplus_trial
 from .reading_health import moved
 from .temperature_filter import finite
 from .water_heater_const import (
@@ -582,6 +582,7 @@ class SwitchControlMixin:
             else:
                 self._fleet.note_switch_off(self._entry_id)
                 # An element that is off heats on nothing, the surplus included.
+                self._end_surplus_run(now)
                 self._fleet.release_surplus(self._entry_id, now)
             had_pending = self._pending_switch_state is not None
 
@@ -1247,14 +1248,22 @@ class SwitchControlMixin:
         decision = ADMIT
         if (heater is None or heater.state != STATE_ON) and self._surplus_fit_applies():
             distance, extra = self._surplus_distance()
+            # Asked again after a stagger hold, an admitted heater is let
+            # through on its claim: what it was let in on is the reading of
+            # its first admission, not of this retry.
+            fresh = not self._fleet.holds_surplus(self._entry_id)
+            reading = self._read_surplus_power()
             decision = self._fleet.request_surplus(
                 self._entry_id,
                 now,
-                reading=self._read_surplus_power(),
+                reading=reading,
                 draw_w=self._element_draw_w,
                 distance=distance,
                 extra=extra,
             )
+            if fresh and decision.admitted:
+                self._surplus_trial = surplus_trial(reading, self._element_draw_w)
+                self._surplus_admitted_at = now
 
         # Fleet-wide switch-on staggering. Several instances driven by one
         # shared eco template all reach this point in the same event-loop pass,
@@ -1341,6 +1350,7 @@ class SwitchControlMixin:
         self._fleet_hold_reason = None
         self._fleet.note_switch_off(self._entry_id)
         # And it is no longer asking for, or heating on, the surplus.
+        self._end_surplus_run(now)
         self._fleet.release_surplus(self._entry_id, now)
         heater = self.hass.states.get(self.heater_entity_id)
         if heater is None or heater.state == STATE_OFF:
