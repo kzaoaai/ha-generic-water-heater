@@ -7,7 +7,7 @@ numbers), so nothing is redacted.
 """
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from typing import Any
 
@@ -113,7 +113,19 @@ async def async_get_config_entry_diagnostics(
             "heater": heater_state,
             "fleet": {
                 "stagger_seconds": fleet.stagger_seconds,
-                "member": asdict(member) if member is not None else None,
+                # Without the callbacks: bound methods of the heater, which
+                # asdict would try to deep-copy (Home Assistant with it).
+                "member": (
+                    {
+                        key: value
+                        for key, value in asdict(
+                            replace(member, on_give_way=None, on_room=None)
+                        ).items()
+                        if key not in ("on_give_way", "on_room")
+                    }
+                    if member is not None
+                    else None
+                ),
                 "surplus": fleet.surplus_snapshot(),
             },
             "runtime": {

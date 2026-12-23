@@ -22,6 +22,7 @@ from .water_heater_const import (
     SURPLUS_BOOST_LOCKOUT,
     SURPLUS_FIT_LOCKOUT,
     SURPLUS_FIT_LOCKOUT_MAX,
+    SURPLUS_GIVE_WAY_LOCKOUT,
     SURPLUS_DISTANCE_UNKNOWN,
     DISINFECTION_GOAL_C,
 )
@@ -386,6 +387,7 @@ class SurplusBoostMixin:
         """Let the surplus count again."""
         self._surplus_boost_lockout_timer = None
         self._surplus_boost_locked_until = None
+        self._surplus_gave_way_until = None
         self._surplus_lock_reason = None
         self._debug_log("surplus lockout ended")
         # The gate was closed on it (_recompute_eco_condition).
@@ -508,6 +510,11 @@ class SurplusBoostMixin:
         if self._heat_depends_on_surplus():
             if self._element_reads_on():
                 self._fleet.adopt_surplus(self._entry_id, now)
+            # Not pinned: every control pass and meter report also says it,
+            # so removing this one leaves the suite green. It covers a claim
+            # adopted at a relay report on a heater with no meter, whose
+            # next control pass may be a slow sensor's step away.
+            self._note_surplus_heat()
         elif self._fleet.holds_surplus(self._entry_id) and not (
             # Told to go by the fit and still on because its minimum on-time
             # holds the relay: it stays counted until the relay opens, or the
@@ -523,6 +530,46 @@ class SurplusBoostMixin:
             # that run (review).
             self._surplus_admitted_at = None
             self._fleet.release_surplus(self._entry_id, now)
+
+    @callback
+    def _note_surplus_heat(self) -> None:
+        """Tell the fleet whether this heater's counted heat is only the boost's.
+
+        For a sibling short of its own target to ask it to give way
+        (fleet._give_way_for), with the draw its meter has shown. Kept current
+        from the claim's sync, every control pass and every meter report: a
+        tank boosting from below its target becomes extra as it passes it, and
+        stops being extra when a draw takes it back below, with no surplus
+        reading changing in between (the first build updated it only from the
+        sync, and a draw learned after the admission never reached the fleet).
+        """
+        if self._surplus_power_entity is None or not self._fleet.holds_surplus(
+            self._entry_id
+        ):
+            return
+        _distance, extra = self._surplus_distance()
+        # Only heat while the boost is aiming gives way: a tank at its target
+        # is extra by rank, and so is normal heat inside the hot tolerance and
+        # sized performance with no boost, which the option does not promise
+        # to give up. With the boost aiming, heat between the target and the
+        # hot tolerance is the boost's too, and gives way.
+        stop_after = None
+        if self._min_on_duration and self._last_switch_change_time is not None:
+            stop_after = self._last_switch_change_time + self._min_on_duration
+        self._fleet.note_surplus_heat(
+            self._entry_id,
+            extra=extra and self._surplus_boost_active(),
+            draw_w=self._element_draw_w,
+            stop_after=stop_after,
+        )
+
+    def _below_normal_target(self) -> bool:
+        """Whether the tank is short of its own normal target (it may ask a
+        boost to give way). A disinfection cycle's goal does not count: the
+        option promises room to a tank below its normal target, not to a
+        cycle above it."""
+        current, target = self._current_temperature, self._target_temperature
+        return current is not None and target is not None and current < target
 
     @callback
     def _learn_element_draw(self) -> None:
@@ -560,6 +607,51 @@ class SurplusBoostMixin:
     async def _async_surplus_fit_due(self, _now) -> None:
         self._surplus_fit_timer = None
         await self._async_evaluate_surplus_fit()
+
+    @callback
+    def _surplus_give_way_requested(self) -> None:
+        """A sibling short of its target asked this boost to step aside.
+
+        Called from inside the sibling's request (fleet._give_way_for), so the
+        look is put on the loop rather than taken here: the release turns this
+        heater's relay off, which must not run inside the fleet's decision.
+        """
+        if self.hass is None or self._surplus_power_entity is None:
+            return
+        if self._surplus_fit_timer is not None:
+            self._surplus_fit_timer()
+        self._surplus_fit_timer = async_call_later(
+            self.hass, 0, self._async_surplus_fit_due
+        )
+
+    @callback
+    def _surplus_room_returned(self, when: datetime) -> None:
+        """The room this heater made is in use until ``when``, or given back.
+
+        Only shortens a give-way wait (`_surplus_gave_way_until`), never
+        lengthens one and never touches another lockout: the fleet calls it at
+        the asker's admission (its trial's end) and when the asker's start
+        ends or never comes (now). Without it a boost that fits alone sat out
+        the whole wait on a surplus nobody used after the asker's start had
+        already failed (second review, 2026-12-19).
+        """
+        if (
+            self.hass is None
+            or self._surplus_gave_way_until is None
+            or self._surplus_boost_locked_until != self._surplus_gave_way_until
+        ):
+            return
+        if when >= self._surplus_boost_locked_until:
+            return
+        self._surplus_boost_locked_until = when
+        self._surplus_gave_way_until = when
+        if self._surplus_boost_lockout_timer is not None:
+            self._surplus_boost_lockout_timer()
+        delay = max((when - dt_util.utcnow()).total_seconds(), 0.0)
+        self._surplus_boost_lockout_timer = async_call_later(
+            self.hass, delay, self._async_surplus_boost_lockout_ended
+        )
+        self._debug_log("give-way wait now ends %s", when.isoformat())
 
     async def _async_evaluate_surplus_fit(self) -> None:
         """Give this heater's surplus heat up if it is its turn to.
@@ -606,6 +698,7 @@ class SurplusBoostMixin:
         """
         since = self._fleet.surplus_drawing_since(self._entry_id)
         trial = self._surplus_trial
+        giving_way = self._fleet.surplus_giving_way(self._entry_id)
         # Judged and spent here: the relay this release turns off may be held
         # on by a minimum on-time past SURPLUS_BOOST_SHORT_RUN, and that is not
         # a run that lasted (_end_surplus_run when it opens). The trial's
@@ -619,7 +712,12 @@ class SurplusBoostMixin:
             self._note_lasting_run(now)
         self._surplus_trial = False
         self._surplus_admitted_at = None
-        if short:
+        if giving_way:
+            # Asked to step aside for a sibling short of its normal target:
+            # not this heater's failure, whatever the length of its run, and
+            # the wait is short. A run that lasted still reset the count above.
+            lockout = SURPLUS_GIVE_WAY_LOCKOUT
+        elif short:
             # A probe of a held-back array waits twice as long each time it
             # fails again: the array goes on saying "more is there" without
             # saying how much. A start the number said would fit waits the
@@ -635,6 +733,8 @@ class SurplusBoostMixin:
         # it, at once or when a minimum on-time lets the OFF through.
         self._fleet.mark_surplus_releasing(self._entry_id)
         self._surplus_boost_locked_until = now + lockout
+        # A give-way wait is the one the fleet may shorten (_surplus_room_returned).
+        self._surplus_gave_way_until = self._surplus_boost_locked_until if giving_way else None
         self._surplus_lock_reason = "fit"
         self._boost_heating_since = None
         if self._surplus_boost_lockout_timer is not None:
@@ -645,7 +745,9 @@ class SurplusBoostMixin:
             self._async_surplus_boost_lockout_ended,
         )
         self._debug_log(
-            "surplus short with this heater admitted last; released until %s",
+            "giving way to a tank short of its target; released until %s"
+            if giving_way
+            else "surplus short with this heater admitted last; released until %s",
             self._surplus_boost_locked_until.isoformat(),
         )
         self._recompute_eco_condition()

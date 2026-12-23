@@ -69,6 +69,34 @@ The reading is a lower bound while its source says the array is held back
 measure. There the fit is a probe - admit one, let the reading settle, look
 again - and a probe that fails costs one short run and a wait.
 
+A boost gives way (4.9.0, optional per heater, on by default)
+-------------------------------------------------------------
+Closest-to-its-goal-first orders STARTS. A tank already boosting past its
+normal target was never asked to stop for a sibling still short of its own,
+and on a held-back array the sibling could only be tried on top of it: on
+2026-12-16 one tank boosted 43 -> 49.5 C while the other, at 28 C, failed two
+probes. So a heater still short of its normal target that does not fit the
+number may ask the boosting heater to step aside (`_give_way_for`): the boost
+is released at once and the short tank starts in its place, as a probe. Asked
+only of a heater whose owner left "Give way to a colder tank" on, only for heat
+that is the boost's alone (`extra`), only when the reading is held back or the
+reading plus the boost's own draw covers the asker with SURPLUS_GIVE_WAY_MARGIN
+to spare, and at most once per SURPLUS_GIVE_WAY_EVERY_SECONDS per asker. The
+asker's start counts as a probe, so one that fails waits twice as long each
+time (the heater's own doubling); the heater that gave way waits until the
+asker's start has been judged (SURPLUS_GIVE_WAY_TRIAL_SECONDS), has ended, or
+has not come (on_room), and is not charged a failure. A heater whose minimum on-time would hold its OFF
+back is not asked.
+
+Replayed before it was built (2026-12-18, the real integration against four
+recorded days and fifteen scripted ones): with about 2 kW spare the short tank
+reached its target where it had stayed cold; with 1.4 to 1.7 kW, which cannot
+carry it alone, three swaps in four hours, each costing the boosting tank an
+off and an on, bounded by the doubling. A held-back reading cannot tell 1.7 kW
+from 4 kW, so it sometimes swaps where both would have fitted. When the boost
+comes back after its wait it is tried on top of the sibling like any start,
+and a try that fails is its own (counted, and waited out).
+
 This module deliberately imports nothing from Home Assistant. It is pure
 decision logic driven by an injected ``now``, so it can be reasoned about and
 unit tested without a running Home Assistant. All the Home Assistant plumbing
@@ -93,6 +121,7 @@ Invariants worth knowing
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
@@ -148,6 +177,30 @@ SURPLUS_SHORT_HOLD_SECONDS = 60.0
 # this long. Still inside the three minutes, so it is this heater's own wait
 # that follows and not the detector's verdict on the whole surplus.
 SURPLUS_SHORT_HOLD_LAST_SECONDS = 150.0
+# A boost gives way (module docstring). On a reading that is a number, not held
+# back, the boost steps aside only when the reading plus its own draw covers the
+# asker by this much: wider than the fit's margin, because a swap that does not
+# work costs the boosting tank an off/on as well as the asker's failed start.
+SURPLUS_GIVE_WAY_MARGIN = 0.25
+# One swap per asker in this long, however its start went. Its own failed-start
+# doubling makes the waits after a failure longer than this; this bounds the
+# swaps that never got as far as a start (the surplus left meanwhile).
+SURPLUS_GIVE_WAY_EVERY_SECONDS = 1800.0
+# How long an asker waits for the heater making room to be off before it stops
+# waiting and is asked like any other (a relay held on by a long minimum
+# on-time, an entity that never acted on the request).
+SURPLUS_GIVE_WAY_WAIT_SECONDS = 600.0
+# How long after the asker's start the heater that made room for it waits
+# before asking again: the asker's own short-run window (the heater's
+# SURPLUS_BOOST_SHORT_RUN, 10 min) and two minutes, so the boost does not come
+# back as a probe on top inside the asker's trial and get released as the last
+# admitted (review, 2026-12-19). When the asker's start ends first, or it never
+# starts, the wait ends at once (on_room): a held boost on a surplus nobody
+# uses cost 29 minutes in four hours in the replay (second review).
+SURPLUS_GIVE_WAY_TRIAL_SECONDS = 720.0
+# The reason texts published while a heater waits (_surplus_defer). Fixed texts:
+# they are an attribute.
+SURPLUS_MAKING_ROOM = "surplus: a boost is making room"
 
 
 @dataclass(frozen=True)
@@ -195,6 +248,10 @@ class SurplusWant:
     draw_w: float
     first_asked: datetime
     last_asked: datetime
+    # Below its own normal target: only such a tank may ask a boost to give
+    # way. Not `not extra`: a disinfection cycle is never extra, whatever the
+    # tank's temperature.
+    short: bool = True
 
     @property
     def rank(self) -> tuple[bool, float]:
@@ -216,6 +273,21 @@ class SurplusClaim:
     # Told to go, relay not yet off (its minimum on-time holds it). It is not
     # picked again, and nobody else is picked while its load is still there.
     releasing: bool = False
+    # The heater's word on its heat, kept current on every evaluation
+    # (note_surplus_heat): whether it is only the boost's (the tank has its
+    # normal target), and the draw its meter has shown (None: never seen).
+    extra: bool = False
+    draw_w: float | None = None
+    # Asked to step aside for a tank short of its normal target.
+    giving_way: bool = False
+    # Admitted in the place of a heater that gave way: a probe. `room_from`
+    # names that heater, told when this start ends (_tell_room).
+    made_room: bool = False
+    room_from: str | None = None
+    # Until when its relay may not be switched off (its minimum on-time): a
+    # heater whose OFF would be held back is not asked to give way, since it
+    # would stay on and hold every release in the fleet behind it.
+    stop_after: datetime | None = None
 
 
 def surplus_fits(reading: SurplusReading, draw_w: float | None) -> bool:
@@ -266,6 +338,18 @@ class FleetMember:
     # starving the sibling indefinitely.
     believed_on: bool = False
 
+    # A boost gives way (4.9.0). Whether this heater's boost steps aside for a
+    # sibling still short of its normal target (its owner's option), and what
+    # to call when it is asked to: the heater looks at its fit at once rather
+    # than at its power sensor's next report, which a stepped reading sitting
+    # at one value never sends.
+    gives_way: bool = False
+    on_give_way: Callable[[], None] | None = None
+    # Told when the room it made is used or given back: the time from which it
+    # may ask again (SURPLUS_GIVE_WAY_TRIAL_SECONDS after the asker's start, or
+    # now when the asker's start ended or never came).
+    on_room: Callable[[datetime], None] | None = None
+
 
 @dataclass
 class DepartedAnchor:
@@ -302,6 +386,10 @@ class HeaterFleet:
         self._surplus_claims: dict[str, SurplusClaim] = {}
         self._surplus_changed_at: datetime | None = None
         self._surplus_short_since: datetime | None = None
+        # A boost gives way: per asker, the heater making room for it and when
+        # it last asked.
+        self._room_for: dict[str, str] = {}
+        self._gave_way_at: dict[str, datetime] = {}
 
     # ------------------------------------------------------------------
     # Membership
@@ -313,6 +401,9 @@ class HeaterFleet:
         name: str,
         *,
         stagger_seconds: float | None = DEFAULT_STAGGER_SECONDS,
+        gives_way: bool = False,
+        on_give_way: Callable[[], None] | None = None,
+        on_room: Callable[[datetime], None] | None = None,
     ) -> FleetMember:
         """Add or update a member, recovering the anchor a reload left behind.
 
@@ -336,6 +427,9 @@ class HeaterFleet:
 
         member.name = name
         member.stagger_seconds = _non_negative(stagger_seconds, DEFAULT_STAGGER_SECONDS)
+        member.gives_way = bool(gives_way)
+        member.on_give_way = on_give_way
+        member.on_room = on_room
 
         return member
 
@@ -346,7 +440,12 @@ class HeaterFleet:
         # stamped: whether its element is still drawing is not known here, and
         # it claims again on sight when it comes back.
         self._surplus_wants.pop(entry_id, None)
-        self._surplus_claims.pop(entry_id, None)
+        claim = self._surplus_claims.pop(entry_id, None)
+        if claim is not None and claim.room_from is not None and now is not None:
+            self._tell_room(claim.room_from, now)
+        yielder = self._room_for.pop(entry_id, None)
+        if yielder is not None and now is not None:
+            self._tell_room(yielder, now)
         if member is None or member.last_admitted is None or now is None:
             return
 
@@ -485,6 +584,7 @@ class HeaterFleet:
         draw_w: float | None,
         distance: float,
         extra: bool = False,
+        short: bool | None = None,
     ) -> FleetDecision:
         """Decide whether ``entry_id`` may start heat that depends on the surplus.
 
@@ -520,6 +620,14 @@ class HeaterFleet:
             draw,
             now,
         )
+        want.short = (not extra) if short is None else bool(short)
+
+        if self._waiting_for_room(entry_id, now):
+            # The heater making room for this one is still on: starting now
+            # would be the probe on top of it that the swap exists to avoid.
+            return self._surplus_defer(
+                member, SURPLUS_YIELD_SECONDS, SURPLUS_MAKING_ROOM
+            )
 
         if self._surplus_changed_at is not None:
             elapsed = (now - self._surplus_changed_at).total_seconds()
@@ -562,6 +670,20 @@ class HeaterFleet:
                 f"{want.distance:.1f} C",
             )
 
+        # A boost gives way. Asked before the probe below: on a held-back array
+        # the short tank is tried in the boosting one's place, not on top of it.
+        if want.short and not surplus_fits(
+            SurplusReading(reading.spare_w), draw
+        ):
+            making_room = self._give_way_for(entry_id, want, reading, now)
+            if making_room is not None:
+                return self._surplus_defer(
+                    member,
+                    SURPLUS_YIELD_SECONDS,
+                    SURPLUS_MAKING_ROOM,
+                    f"{self._members[making_room].name} steps aside",
+                )
+
         if not surplus_fits(reading, draw):
             return self._surplus_defer(
                 member,
@@ -571,11 +693,144 @@ class HeaterFleet:
             )
 
         del self._surplus_wants[entry_id]
-        self._surplus_claims[entry_id] = SurplusClaim(since=now)
+        room_from = self._room_for.pop(entry_id, None)
+        self._surplus_claims[entry_id] = SurplusClaim(
+            since=now,
+            extra=want.extra,
+            draw_w=draw_w if draw_w is not None and draw_w > 0 else None,
+            made_room=room_from is not None,
+            room_from=room_from,
+        )
+        if room_from is not None:
+            self._tell_room(
+                room_from, now + timedelta(seconds=SURPLUS_GIVE_WAY_TRIAL_SECONDS)
+            )
         # Stamped at once, and again when the element is seen drawing: no
         # sibling is admitted on a reading taken before this one's load shows.
         self._surplus_changed_at = now
         return ADMIT
+
+    # ------------------------------------------------------------------
+    # A boost gives way (4.9.0)
+    # ------------------------------------------------------------------
+
+    def _give_way_for(
+        self, entry_id: str, want: SurplusWant, reading: SurplusReading, now: datetime
+    ) -> str | None:
+        """Ask a boosting heater to step aside for ``entry_id``; return its id.
+
+        ``want`` is short of its normal target and does not fit the number.
+        The one asked is a heater whose owner lets its boost give way, drawing
+        heat that is only the boost's, and not already on its way off. On a
+        reading held back it is asked on that alone (a probe either way, and
+        this one does not sit on top of the boost); on a number, only when
+        the number plus its own draw covers the asker with the swap margin.
+        Of several, the one admitted last, as for a release.
+        """
+        last = self._gave_way_at.get(entry_id)
+        if last is not None and 0 <= (now - last).total_seconds() < (
+            SURPLUS_GIVE_WAY_EVERY_SECONDS
+        ):
+            return None
+        if any(c.releasing or c.giving_way for c in self._surplus_claims.values()):
+            # A load is already leaving; the reading has not shown it yet.
+            return None
+        need = want.draw_w * (1 + SURPLUS_GIVE_WAY_MARGIN)
+        candidates = []
+        for key, claim in self._surplus_claims.items():
+            member = self._members.get(key)
+            # `key == entry_id` is not pinned by a test: a heater asks only
+            # with its element off, so its own claim is never drawing. It
+            # stays as the statement of intent (mutation run, 2026-12-19).
+            if (
+                key == entry_id
+                or member is None
+                or not member.gives_way
+                or not claim.drawing
+                or not claim.extra
+                or (claim.stop_after is not None and now < claim.stop_after)
+            ):
+                continue
+            if reading.curtailed or (
+                claim.draw_w is not None
+                and reading.spare_w is not None
+                and reading.spare_w + claim.draw_w >= need
+            ):
+                candidates.append((key, claim))
+        if not candidates:
+            return None
+        key, claim = max(candidates, key=lambda item: (item[1].since, item[0]))
+        claim.giving_way = True
+        self._room_for[entry_id] = key
+        self._gave_way_at[entry_id] = now
+        yielder = self._members[key]
+        _LOGGER.debug(
+            "fleet: %s gives way to %s (%s W spare%s, it draws about %s W)",
+            yielder.name,
+            want.name,
+            reading.spare_w,
+            ", held back" if reading.curtailed else "",
+            claim.draw_w,
+        )
+        if yielder.on_give_way is not None:
+            yielder.on_give_way()
+        return key
+
+    def _waiting_for_room(self, entry_id: str, now: datetime) -> bool:
+        """Whether a heater is still making room for ``entry_id``."""
+        key = self._room_for.get(entry_id)
+        if key is None:
+            return False
+        asked = self._gave_way_at.get(entry_id)
+        elapsed = (now - asked).total_seconds() if asked is not None else None
+        # Past the wait, or a clock that stepped back (an hour back held the
+        # asker for 50 minutes in a review's repro).
+        expired = elapsed is None or not 0 <= elapsed < SURPLUS_GIVE_WAY_WAIT_SECONDS
+        claim = self._surplus_claims.get(key)
+        if claim is None:
+            # Off (its claim went with its relay): this one is asked like any
+            # other from here, and a start inside the wait is the one room was
+            # made for. After the wait the mark goes: a start an hour later,
+            # on a number that fits, is not a swap and is not a probe, and the
+            # heater that made the room may ask again.
+            if expired:
+                del self._room_for[entry_id]
+                self._tell_room(key, now)
+            return False
+        if expired or not claim.giving_way:
+            # Still on after the wait, or back on as an ordinary claim (the
+            # heater overrode the release): the swap never happened, so the
+            # mark goes and this one is asked like any other.
+            del self._room_for[entry_id]
+            return False
+        return True
+
+    def note_surplus_heat(
+        self,
+        entry_id: str,
+        *,
+        extra: bool,
+        draw_w: float | None,
+        stop_after: datetime | None = None,
+    ) -> None:
+        """Keep a counted heater's word on its heat current (_give_way_for)."""
+        claim = self._surplus_claims.get(entry_id)
+        if claim is None:
+            return
+        claim.extra = bool(extra)
+        claim.stop_after = stop_after
+        if draw_w is not None and draw_w > 0:
+            claim.draw_w = float(draw_w)
+
+    def surplus_giving_way(self, entry_id: str) -> bool:
+        """Whether this heater has been asked to step aside for a sibling."""
+        claim = self._surplus_claims.get(entry_id)
+        return claim is not None and claim.giving_way
+
+    def surplus_made_room(self, entry_id: str) -> bool:
+        """Whether this heater was admitted in the place of one that gave way."""
+        claim = self._surplus_claims.get(entry_id)
+        return claim is not None and claim.made_room
 
     def adopt_surplus(self, entry_id: str, now: datetime) -> None:
         """Record a heater found heating on the surplus without having asked.
@@ -590,7 +845,13 @@ class HeaterFleet:
         claim = self._surplus_claims.get(entry_id)
         if claim is not None:
             # Still on and depending on the surplus again (its wait ran out
-            # with the relay held on): it is counted like any other.
+            # with the relay held on): it is counted like any other, and a
+            # request to give way that this release answered is spent. Only
+            # then: a heater asked to give way and not yet released is adopted
+            # on every pass until it is (review of the first build, which
+            # cleared the request here every time and so never released).
+            if claim.releasing:
+                claim.giving_way = False
             claim.releasing = False
             return
         self._surplus_wants.pop(entry_id, None)
@@ -605,6 +866,10 @@ class HeaterFleet:
         """Give up this heater's surplus heat and any request for it."""
         self._surplus_wants.pop(entry_id, None)
         claim = self._surplus_claims.pop(entry_id, None)
+        if claim is not None and claim.room_from is not None:
+            # The start room was made for is over, lasting or not: the heater
+            # that made it need not wait out the rest of the trial.
+            self._tell_room(claim.room_from, now)
         if claim is not None and claim.drawing:
             # A load is leaving the supply: the reading moves, so let it settle
             # before anyone else is admitted or released on it.
@@ -646,7 +911,12 @@ class HeaterFleet:
         for the hold. ``look_again_in`` is set for a heater that is counted and
         has to ask again without waiting for the reading to change (a reading
         that sits at one short value sends no further event).
+
+        A heater asked to give way goes at once, whatever the reading says.
         """
+        claim = self._surplus_claims.get(entry_id)
+        if claim is not None and claim.giving_way and not claim.releasing:
+            return True, None
         if reading.spare_w is None or reading.spare_w >= -SURPLUS_SHORT_TOLERANCE_W:
             self._surplus_short_since = None
             return False, None
@@ -697,6 +967,17 @@ class HeaterFleet:
             if (now - want.last_asked).total_seconds() > SURPLUS_WANT_TTL_SECONDS
         ]:
             del self._surplus_wants[key]
+            # A heater that stopped asking takes the room made for it with it,
+            # and the heater that made it may ask again.
+            yielder = self._room_for.pop(key, None)
+            if yielder is not None:
+                self._tell_room(yielder, now)
+
+    def _tell_room(self, key: str, when: datetime) -> None:
+        """Tell the heater that made room when it may ask again."""
+        member = self._members.get(key)
+        if member is not None and member.on_room is not None:
+            member.on_room(when)
 
     @staticmethod
     def _surplus_defer(
@@ -719,6 +1000,11 @@ class HeaterFleet:
                     "since": claim.since,
                     "drawing": claim.drawing,
                     "releasing": claim.releasing,
+                    "extra": claim.extra,
+                    "draw_w": claim.draw_w,
+                    "giving_way": claim.giving_way,
+                    "made_room": claim.made_room,
+                    "room_from": claim.room_from,
                 }
                 for key, claim in self._surplus_claims.items()
             },
@@ -732,6 +1018,8 @@ class HeaterFleet:
             },
             "changed_at": self._surplus_changed_at,
             "short_since": self._surplus_short_since,
+            "room_for": dict(self._room_for),
+            "gave_way_at": dict(self._gave_way_at),
         }
 
     # ------------------------------------------------------------------

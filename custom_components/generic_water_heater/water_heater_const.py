@@ -68,6 +68,17 @@ SURPLUS_FIT_LOCKOUT = timedelta(minutes=15)
 # withdraws it after every failed probe: 2026-12-15). It starts again with a
 # run that lasts, or a failure more than this after the last wait ended.
 SURPLUS_FIT_LOCKOUT_MAX = timedelta(hours=2)
+# A boost that gave way to a sibling short of its normal target (fleet.py, "A
+# boost gives way") asks again after this. Not a failure of its own: the next
+# start it asks for is decided like any other, after the sibling's. This is the
+# ceiling: the sibling's wait for room and its trial after it. The fleet
+# shortens it (fleet.SURPLUS_GIVE_WAY_TRIAL_SECONDS, _surplus_room_returned):
+# to the end of the sibling's trial once it starts, and to now when that start
+# ends or never comes. At a flat 5 minutes (the first build) the boost came
+# back as a probe on top inside the sibling's trial, was released as the last
+# admitted and counted failures of its own (review, 2026-12-19); at a flat 12
+# a boost that fits alone sat idle after the sibling had already failed.
+SURPLUS_GIVE_WAY_LOCKOUT = timedelta(minutes=22)
 # The distance to its goal given to a tank whose temperature cannot be read.
 SURPLUS_DISTANCE_UNKNOWN = 999.0
 # The Smart Eco state while a start waits on the fit, or after the fit took

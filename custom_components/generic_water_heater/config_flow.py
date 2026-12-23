@@ -31,6 +31,8 @@ from . import (
     CONF_MIN_ON_DURATION,
     CONF_SENSOR,
     CONF_SURPLUS_BOOST_TARGET,
+    CONF_SURPLUS_BOOST_GIVE_WAY,
+    DEFAULT_SURPLUS_BOOST_GIVE_WAY,
     CONF_SURPLUS_ENTITY,
     CONF_SURPLUS_POWER_ENTITY,
     CONF_SURPLUS_STATE,
@@ -94,7 +96,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
         CONF_ECO_TEMPLATE,
         CONF_SMART_ECO_MANUAL_OFF_RESUME_HOURS,
     ),
-    "surplus_boost": (CONF_SURPLUS_BOOST_TARGET,),
+    "surplus_boost": (CONF_SURPLUS_BOOST_TARGET, CONF_SURPLUS_BOOST_GIVE_WAY),
     "fleet": (CONF_FLEET_STAGGER_SECONDS,),
     "legionella": (
         CONF_ENABLE_LEGIONELLA_SENSOR,
@@ -220,6 +222,12 @@ def _build_data_schema(current: dict | None = None) -> vol.Schema:
                     CONF_SURPLUS_BOOST_TARGET,
                     description={"suggested_value": current.get(CONF_SURPLUS_BOOST_TARGET)},
                 ): selector({"number": {"min": 0, "max": 100, "step": 0.5, "mode": "box"}}),
+                vol.Optional(
+                    CONF_SURPLUS_BOOST_GIVE_WAY,
+                    default=current.get(
+                        CONF_SURPLUS_BOOST_GIVE_WAY, DEFAULT_SURPLUS_BOOST_GIVE_WAY
+                    ),
+                ): selector({"boolean": {}}),
             }),
 
             vol.Required("fleet"): _section("fleet", {
@@ -414,6 +422,7 @@ def _apply_cleared_and_defaults(user_input: dict) -> dict:
     flat.setdefault(CONF_UTILITY_HOLD_SECONDS, 0)
     flat.setdefault(CONF_ECO_DROPOUT_SECONDS, 0)
     flat.setdefault(CONF_SURPLUS_BOOST_TARGET, None)
+    flat.setdefault(CONF_SURPLUS_BOOST_GIVE_WAY, DEFAULT_SURPLUS_BOOST_GIVE_WAY)
     flat.setdefault(CONF_WATER_IN_USE_ENTITY, "")
     flat.setdefault(CONF_POWER_SENSOR, "")
     flat.setdefault(CONF_SMART_ECO_MANUAL_OFF_RESUME_HOURS, 6)

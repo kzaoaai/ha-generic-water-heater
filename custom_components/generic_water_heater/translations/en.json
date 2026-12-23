@@ -59,10 +59,12 @@
             "name": "Surplus boost",
             "description": "Store spare power as heat: while the surplus entity is active and the 'Boost: Use PV Excess' switch is on, heat toward this higher target instead of the normal one.",
             "data": {
-              "surplus_boost_target_temperature": "Boost target temperature"
+              "surplus_boost_target_temperature": "Boost target temperature",
+              "surplus_boost_give_way": "Give way to a colder tank"
             },
             "data_description": {
-              "surplus_boost_target_temperature": "Leave empty for no boost. Not limited by the maximum temperature, which only bounds the target dial. The boost stops at exactly this temperature (the hot tolerance does not apply on top) and starts again below it by the cold tolerance. Heat above the normal target is only ever drawn while surplus is active; on the utility or a battery the heater stops at its normal target. A boost that loses its surplus within 10 minutes of starting is not tried again for 30 minutes, so a heater that eats the very surplus it is chasing does not cycle every few minutes."
+              "surplus_boost_target_temperature": "Leave empty for no boost. Not limited by the maximum temperature, which only bounds the target dial. The boost stops at exactly this temperature (the hot tolerance does not apply on top) and starts again below it by the cold tolerance. Heat above the normal target is only ever drawn while surplus is active; on the utility or a battery the heater stops at its normal target. A boost that loses its surplus within 10 minutes of starting is not tried again for 30 minutes, so a heater that eats the very surplus it is chasing does not cycle every few minutes.",
+              "surplus_boost_give_way": "While this tank is above its normal target and heating only for the boost, step aside when another heater on the same surplus is still below its own normal target and the surplus cannot carry both: that tank is tried in this one's place instead of on top of it. This one waits until that tank's start has run 10 minutes (and 2 more), or has ended, or has not come within 10 minutes, then asks again like any start, on top of it if there is room. Not asked while this heater's minimum on-time would hold it on. A tank given room may ask again only after 30 minutes, and if its start does not last 10 minutes it waits twice as long each time (up to 2 hours). Each swap costs at least one extra off and on of this heater's relay. Needs the surplus power sensor. Default: on."
             }
           },
           "fleet": {
@@ -222,10 +224,12 @@
             "name": "Surplus boost",
             "description": "Store spare power as heat: while the surplus entity is active and the 'Boost: Use PV Excess' switch is on, heat toward this higher target instead of the normal one.",
             "data": {
-              "surplus_boost_target_temperature": "Boost target temperature"
+              "surplus_boost_target_temperature": "Boost target temperature",
+              "surplus_boost_give_way": "Give way to a colder tank"
             },
             "data_description": {
-              "surplus_boost_target_temperature": "Leave empty for no boost. Not limited by the maximum temperature, which only bounds the target dial. The boost stops at exactly this temperature (the hot tolerance does not apply on top) and starts again below it by the cold tolerance. Heat above the normal target is only ever drawn while surplus is active; on the utility or a battery the heater stops at its normal target. A boost that loses its surplus within 10 minutes of starting is not tried again for 30 minutes, so a heater that eats the very surplus it is chasing does not cycle every few minutes."
+              "surplus_boost_target_temperature": "Leave empty for no boost. Not limited by the maximum temperature, which only bounds the target dial. The boost stops at exactly this temperature (the hot tolerance does not apply on top) and starts again below it by the cold tolerance. Heat above the normal target is only ever drawn while surplus is active; on the utility or a battery the heater stops at its normal target. A boost that loses its surplus within 10 minutes of starting is not tried again for 30 minutes, so a heater that eats the very surplus it is chasing does not cycle every few minutes.",
+              "surplus_boost_give_way": "While this tank is above its normal target and heating only for the boost, step aside when another heater on the same surplus is still below its own normal target and the surplus cannot carry both: that tank is tried in this one's place instead of on top of it. This one waits until that tank's start has run 10 minutes (and 2 more), or has ended, or has not come within 10 minutes, then asks again like any start, on top of it if there is room. Not asked while this heater's minimum on-time would hold it on. A tank given room may ask again only after 30 minutes, and if its start does not last 10 minutes it waits twice as long each time (up to 2 hours). Each swap costs at least one extra off and on of this heater's relay. Needs the surplus power sensor. Default: on."
             }
           },
           "fleet": {

@@ -128,3 +128,9 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Recorded days for tests/replay: ten-second rows of a household's water
+# draws, PV and power sources are a routine, whatever names are left out.
+# The operator keeps them here and they are never committed; the tests that
+# read them skip without them (CLAUDE.md, "A boost gives way").
+tests/replay/days/

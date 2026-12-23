@@ -731,6 +731,83 @@ survivors; then 10 more on the start order when it changed to closest-first, all
 came from it. Left as found: an unknown draw is assumed, not probed (a probe on any positive
 spare would cycle an unmetered heater every lockout).
 
+### A boost gives way to a colder tank (4.9.0, optional, on by default)
+
+Asked by the owner on 2026-12-18 ("should it boost downstairs while upstairs is below its own
+target?") and decided from a replay, not from reasoning: closest-first orders only *starts*, so a
+tank already boosting past its normal target kept the surplus while its sibling, below its own,
+was tried on top of it, failed, and waited. On 2026-12-16 upstairs sat at 20-27 C all day that
+way while downstairs boosted to 49.
+
+- **Who gives way** (`fleet._give_way_for`): a member with `gives_way` (the option,
+  `surplus_boost_give_way`), its claim drawing and `extra`, and not held on by its
+  `min_on_duration` (`stop_after`), when the asker is below its own normal target (`short`) and
+  does not fit on top. `extra` here is the boost's heat only: the rank's "has its target" and
+  `_surplus_boost_active()`, told by the heater through `note_surplus_heat` on every control
+  pass, meter report and claim sync. By rank alone, heat inside the hot tolerance and sized
+  `performance` were extra too, and would have given way on a heater with no boost (review).
+  `short` is `current < target`, not "not extra": a disinfection cycle is never extra.
+  A yielder whose OFF `min_on_duration` would hold stayed on, kept the asker waiting ten
+  minutes for nothing and, as a releasing claim, held every release in the fleet (review). On a `curtailed` reading
+  always (that reading is a lower bound and cannot show room); on a number only if the yielder's
+  known draw plus the spare covers the asker's draw x `SURPLUS_GIVE_WAY_MARGIN` (1.25). Never
+  while any claim is releasing or already giving way; of two boosts, the one admitted last.
+- **The yielder** is woken (`on_give_way` → `_surplus_give_way_requested`, a fit pass at once),
+  `surplus_release_due` releases it whatever the reading, and it waits, not charged a failure:
+  `SURPLUS_GIVE_WAY_LOCKOUT` (22 min, the asker's wait for room plus its trial) as a ceiling,
+  which the fleet brings forward through `on_room` → `_surplus_room_returned`: to the asker's
+  admission plus `SURPLUS_GIVE_WAY_TRIAL_SECONDS` (12 min) once it starts, and to now when its
+  start ends (`release_surplus` of a claim with `room_from`), never comes (the wait for room
+  expires) or its want goes (prune, unregister). Only a give-way wait is brought forward
+  (`_surplus_gave_way_until` equal to the lockout), never lengthened. A flat 5 minutes (the first
+  build) brought the boost back as a probe on top inside the asker's trial, released as the last
+  admitted with failures of its own (review); a flat 12 left a boost that fits alone idle after
+  the asker had failed, 29 minutes in four hours on 1.7 kW (second review). After the wait the
+  boost asks like any start, and on a held-back array that is a probe on top of the sibling,
+  whose failures are its own. `adopt_surplus` must
+  not clear the request (the heater re-adopts its claim on every pass before the release is
+  checked: the first build did, and the boost never left); it clears only a request spent by a
+  release the heater then overrode.
+- **The asker** waits for the yielder's claim to be gone (`SURPLUS_MAKING_ROOM`, up to
+  `SURPLUS_GIVE_WAY_WAIT_SECONDS`, 10 min), then passes the settle and is admitted with
+  `made_room`, and its start is a probe (`_surplus_trial`), so a swap that fails doubles the
+  asker's own wait (30, 60, 120 min) through `_count_failed_start`. On top of that one swap per
+  asker per `SURPLUS_GIVE_WAY_EVERY_SECONDS` (30 min). A room mark goes with the asker's
+  admission, its want (TTL prune), an unregister, the end of the wait (with the yielder off too:
+  a start forty minutes later is no swap and no probe), and a yielder back as an ordinary claim.
+  The wait is judged with `0 <= elapsed`, so a clock stepping back does not stretch it.
+- **Option off** is the 4.8.2 behaviour: the member never qualifies and nothing else changes.
+
+What the replay showed (`tests/replay/`, real integration against a house model; the scripted
+outcomes are pinned in every suite, the recorded day's where its file is present, the matrix on
+request): 12-16 upstairs peaks at 35 C instead of 27,
+downstairs pays its boost; a shower that empties upstairs on 2.0-2.3 kW of spare is refilled to
+51 C instead of waiting at 30 while downstairs boosts to 64. Costs, accepted with the option: on
+1.4-1.7 kW (the colder tank cannot run alone) three failed swaps in four hours, each an off and
+on of the boosting tank; on 4 kW one swap that was not needed, since a held-back reading cannot
+tell 4 kW from 1.7. Each swap is at least one extra off and on of the yielder, and on a
+held-back array its later tries on top of the sibling are probes that can fail: on the 2 kW
+shower scenario downstairs starts four times in four hours (three short) against once.
+
+Not pinned, said in the code: the sync's `_note_surplus_heat` call (every control pass and meter
+report also say it) and `key == entry_id` in the candidate loop (an asker's own claim is never
+drawing). Mutation run 2026-12-19 in a worktree outside the synced folder: 42 mutants over the
+fleet, the mixins, setup, the config flow and diagnostics; all caught but those two after three
+tests were added for the first run's five survivors. An Opus review the same day found the five
+fixes marked "review" above; 14 more mutants on them, all caught after tests for four first-run
+survivors (one guard, `or claim.releasing` in the wait, was redundant and went). The second
+review's fix (the room given back) got 14 more, all caught after one more test.
+
+The replay harness: `house.py` documents the model and its calibration. `days/*.json.gz` are
+recorded days reduced to numbers (no entity ids), and **they are not in the repository**
+(`.gitignore`; the owner's choice, 2026-12-23): ten-second rows of water draws, PV and power
+sources are a household's routine whatever names are left out. `load_day` skips the test when
+a day is absent, so a fresh clone runs the scripted days only. `tools/fetch.py` and
+`tools/prep.py` rebuild the days from any install, with the URL, token and an entity map
+supplied by the operator, never committed. `REPLAY_OUT=<dir> pytest tests/replay/test_replay_matrix.py`, then
+`python tests/replay/report.py <dir>`; `REPLAY_PV_EXTRA` checks a verdict against the unknown
+array potential.
+
 ### Power (mirror) is a copy and must never be counted
 
 `ElementPowerSensor` ("Power (mirror)") copies the configured meter onto the heater's device for
@@ -924,6 +1001,15 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 ---
 
 ## Open items
+
+- **A boost gives way to a colder tank (4.9.0), written 2026-12-19, committed 2026-12-23, not
+  released: the manifest still says 4.8.2 until the release commit.** Not seen on hardware.
+  See its section. To see on hardware: with downstairs boosting past its normal target and
+  upstairs below its own on a held-back array, downstairs goes off within seconds of upstairs
+  asking, `fleet_hold_reason` on upstairs reads `surplus: a boost is making room` until then,
+  upstairs starts about a minute later, and downstairs' `surplus_boost_locked_until` is 22 minutes
+  out until upstairs starts, then 12 minutes from that start; if upstairs' start fails,
+  downstairs comes back within a settle or two. A failed swap shows upstairs' next wait doubling.
 
 - **A failed probe of a held-back array waits longer each time (4.8.2), written and released
   2026-12-15.** Mutation-tested (every new guard caught but two the code comments call

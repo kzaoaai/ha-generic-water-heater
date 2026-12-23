@@ -309,6 +309,7 @@ class SwitchControlMixin:
         """
         self._refresh_heating_watch()
         self._learn_element_draw()
+        self._note_surplus_heat()
 
     async def _async_reading_overdue(self, _now) -> None:
         """Heated for STALE_READING_AFTER and the reading has not moved."""
@@ -959,6 +960,7 @@ class SwitchControlMixin:
         # A meter that reads steadily reports once, at the switch-on, inside the
         # settle; the draw is then read here, on a later pass. Reads only.
         self._learn_element_draw()
+        self._note_surplus_heat()
         # Checked before the load-shed return below, so a tank held down by the
         # balancer for days still abandons a hopeless cycle rather than keeping
         # the request standing forever with nobody told.
@@ -1260,9 +1262,16 @@ class SwitchControlMixin:
                 draw_w=self._element_draw_w,
                 distance=distance,
                 extra=extra,
+                short=self._below_normal_target(),
             )
             if fresh and decision.admitted:
-                self._surplus_trial = surplus_trial(reading, self._element_draw_w)
+                # A start made room for by a boost that gave way is a probe
+                # whatever the reading now says: if it fails, it waits twice as
+                # long each time, so a surplus that cannot carry this heater
+                # does not cycle the boosting one every half hour.
+                self._surplus_trial = self._fleet.surplus_made_room(
+                    self._entry_id
+                ) or surplus_trial(reading, self._element_draw_w)
                 self._surplus_admitted_at = now
 
         # Fleet-wide switch-on staggering. Several instances driven by one

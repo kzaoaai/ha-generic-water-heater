@@ -70,6 +70,8 @@ from . import (
     CONF_MIN_ON_DURATION,
     CONF_SENSOR,
     CONF_SURPLUS_BOOST_TARGET,
+    CONF_SURPLUS_BOOST_GIVE_WAY,
+    DEFAULT_SURPLUS_BOOST_GIVE_WAY,
     CONF_SURPLUS_ENTITY,
     CONF_SURPLUS_POWER_ENTITY,
     CONF_SURPLUS_STATE,
@@ -259,6 +261,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         surplus_boost_target=(
             float(surplus_boost_target) if surplus_boost_target is not None else None
         ),
+        surplus_boost_give_way=bool(
+            data.get(CONF_SURPLUS_BOOST_GIVE_WAY, DEFAULT_SURPLUS_BOOST_GIVE_WAY)
+        ),
         forecast_preheat=_forecast_preheat_config(data),
         legionella_enabled=bool(data.get(CONF_ENABLE_LEGIONELLA_SENSOR, False)),
     )
@@ -418,6 +423,7 @@ class GenericWaterHeater(
         utility_hold_seconds=0,
         eco_dropout_seconds=0,
         surplus_boost_target=None,
+        surplus_boost_give_way=DEFAULT_SURPLUS_BOOST_GIVE_WAY,
         forecast_preheat=None,
         surplus_power_entity=None,
         legionella_enabled=True,
@@ -495,6 +501,7 @@ class GenericWaterHeater(
         self._surplus_active = False
         self._utility_active = False
         self._surplus_boost_target = surplus_boost_target
+        self._surplus_boost_give_way = surplus_boost_give_way
         # {"entity", "min_kwh", "target"} when forecast pre-heat is on, else None.
         self._forecast_preheat = forecast_preheat
         # When the current surplus window opened, for the short-boost lockout.
@@ -513,6 +520,9 @@ class GenericWaterHeater(
         self._carried_surplus = False
         self._carried_forecast_poor = False
         self._surplus_boost_lockout_timer = None
+        # The end of a give-way wait, while that is what the lockout is: the
+        # fleet may bring it forward (_surplus_room_returned).
+        self._surplus_gave_way_until = None
         self._runtime = runtime
         self._smart_eco_mode = runtime.get("smart_eco_mode", SMART_ECO_MODE_OFF)
         self._smart_eco_pause_reason = runtime.get("smart_eco_pause_reason")
@@ -1064,6 +1074,9 @@ class GenericWaterHeater(
             self._entry_id,
             self.name,
             stagger_seconds=self._fleet_stagger_seconds,
+            gives_way=self._surplus_boost_give_way,
+            on_give_way=self._surplus_give_way_requested,
+            on_room=self._surplus_room_returned,
         )
         self.async_on_remove(self._async_fleet_unregister)
 

@@ -82,6 +82,11 @@ CONF_SURPLUS_POWER_ENTITY = "surplus_power_entity"
 # Heat toward this target, instead of the normal one, while surplus is active
 # and the "Boost: Use PV Excess" switch is on. Unset = no boost.
 CONF_SURPLUS_BOOST_TARGET = "surplus_boost_target_temperature"
+# While this heater's heat is only the boost's, step aside for a sibling on the
+# same surplus that is still short of its normal target (fleet.py, "A boost
+# gives way"). On by default: an entry saved before 4.9.0 reads it on.
+CONF_SURPLUS_BOOST_GIVE_WAY = "surplus_boost_give_way"
+DEFAULT_SURPLUS_BOOST_GIVE_WAY = True
 CONF_FLEET_STAGGER_SECONDS = "fleet_stagger_seconds"
 CONF_DEBUG_LOGGING = "enable_debug_logging"
 CONF_ENABLE_MAX_TEMP_HISTORY_SENSOR = "enable_max_temp_history_sensor"

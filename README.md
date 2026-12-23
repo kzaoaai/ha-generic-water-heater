@@ -162,6 +162,7 @@ diagnostics and anything reading the entry see no sections.
 | `eco_input_dropout_seconds` | seconds | `0` | How long the surplus or utility entity may read unavailable or unknown before it counts as inactive and Smart Eco parks the tank. It keeps its last reading meanwhile. Only a reading seen since the heater loaded is kept, and an inactive one allows nothing. `0` = at once. |
 | `eco_mode_template_condition` | template | empty | Optional extra term: a boolean template that also allows heating when true. If this and both entities are empty, Smart Eco Mode entities are not created and no Smart Eco policy is applied. |
 | `surplus_boost_target_temperature` | number | empty | The boost target, and the boost's peak: the boost stops at exactly this temperature. Needs `surplus_entity`. Not limited by `max_temp`, which only bounds the target dial. Adds the **Boost: Use PV Excess** switch. Empty = no boost. |
+| `surplus_boost_give_way` | boolean | `true` | Give way to a colder tank: a tank heating only for its boost steps aside when another heater on the same surplus, still below its own normal target, cannot be carried on top of it. Needs `surplus_power_entity`. See the surplus fit below. |
 | `enable_legionella_sensor` | boolean | `false` | Adds the Legionella thermal-conditions sensor described below. |
 | `legionella_interval_days` | number | `7` | How long a completed disinfection cycle counts for before the sensor reports Elevated (and twice that before High). |
 | `fleet_stagger_seconds` | number | `60` | Minimum spacing between this heater switching on and any other instance switching on. `0` disables staggering. The largest value set on any instance applies to the whole fleet. |
@@ -244,6 +245,18 @@ Set `surplus_power_entity` and heat that depends on the surplus has to fit it:
   run that lasts 10 minutes starts it again, and so does a failure more than 2 hours after the
   last wait ended. The surplus going inactive does not reset it. A Home Assistant restart or an
   options save shortens a longer wait to 30 minutes and starts the count again.
+- **A boost gives way to a colder tank (4.9.0, `surplus_boost_give_way`, on by default).** A
+  tank above its normal target heating only for the boost steps aside when another heater is
+  still below its own normal target and does not fit on top of it: that tank is tried in its
+  place. On a held-back array this is always the case; on a number, only when the boost's draw
+  plus the spare covers the other heater with a quarter to spare. Only the boost's own heat gives
+  way, and not while the heater's `min_on_duration` would hold its relay on. The boost waits
+  until the other tank's start has run 12 minutes, or has ended, or has not come within 10
+  minutes, then asks again like any start: on a held-back array that is a try on top of the other tank, which waits longer each
+  time it fails. The tank given room starts as a try too, so if it fails it waits 30, 60, then
+  120 minutes like any failed try, and it is given room at most once every 30 minutes. Each swap
+  costs the boosting tank at least one extra off and on. While it waits for the boost to stop,
+  `fleet_hold_reason` reads `surplus: a boost is making room`.
 - **`curtailed`.** A full battery makes the inverter hold the array back: more is available than is
   being used, by an amount nobody can measure, and the sensor reads about zero. A power sensor that
   says so (attribute `curtailed: true`) gets one heater admitted as a trial; a minute later the
