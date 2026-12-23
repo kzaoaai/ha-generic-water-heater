@@ -26,7 +26,8 @@ async def test_2026_12_16_upstairs_gets_heat_instead_of_failed_probes(hass, worl
     """The day it was built for. Without the option upstairs never passes
     about 27 C, its tries on top of the boost all short; with it, one swap at
     noon and over an hour of heat take it to about 35 C, and downstairs pays
-    with its boost. (By 17:30 the evening's water has taken both back down.)"""
+    with its boost. (Peaks, not end temperatures: later draws take both back
+    down.)"""
     rows = load_day("2026-12-16")
     result = await run_day(hass, rows, give_way=True, monkeypatch=monkeypatch)
     assert 1 <= len(result["swaps"]) <= 2

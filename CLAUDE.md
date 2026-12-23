@@ -1002,8 +1002,9 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 
 ## Open items
 
-- **A boost gives way to a colder tank (4.9.0), written 2026-12-19, committed 2026-12-23, not
-  released: the manifest still says 4.8.2 until the release commit.** Not seen on hardware.
+- **A boost gives way to a colder tank (4.9.0), written 2026-12-19, released 2026-12-23.** Not
+  seen on hardware yet. The second review's last fix (the wait following the room) was
+  mutation-tested, not reviewed again.
   See its section. To see on hardware: with downstairs boosting past its normal target and
   upstairs below its own on a held-back array, downstairs goes off within seconds of upstairs
   asking, `fleet_hold_reason` on upstairs reads `surplus: a boost is making room` until then,
