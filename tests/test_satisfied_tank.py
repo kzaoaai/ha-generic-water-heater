@@ -84,6 +84,38 @@ async def test_an_on_waiting_on_min_off_is_not_a_satisfied_tank(hass, world):  #
         assert hass.states.get(UPSTAIRS).state == STATE_OFF
 
 
+async def test_the_pause_ends_while_control_keeps_passing(hass, world):  # noqa: F811
+    """A pass inside the minute must not start the minute again.
+
+    It did (review, 2026-12-24): the second pass to find the tank satisfied
+    dropped the count and the third armed it anew, so with passes under 30 s
+    apart Smart Eco never came back.
+    """
+    with freeze_time(TRIGGER) as frozen:
+        await parked(hass, frozen)
+        await advance(hass, frozen, 130)
+        await hass.services.async_call(
+            "water_heater", "turn_on", {"entity_id": UPSTAIRS}, blocking=True
+        )
+        # At target: a person's ON with nothing to heat.
+        for reading in ("61", "61.1"):
+            hass.states.async_set(UPSTAIRS_SENSOR, reading, {"device_class": "temperature"})
+            await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_OFF, "test premise"
+        assert (
+            hass.states.get(UPSTAIRS).attributes["smart_eco_pause_reason"]
+            == "manual_on_wait_idle"
+        ), "test premise"
+
+        # A reading every 10 s, each one a control pass.
+        for reading in ("61.2", "61.1") * 4:
+            await advance(hass, frozen, 10)
+            hass.states.async_set(UPSTAIRS_SENSOR, reading, {"device_class": "temperature"})
+            await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS).attributes["smart_eco_pause_reason"] is None
+        assert hass.states.get(UPSTAIRS).state == STATE_OFF
+
+
 async def test_off_until_target_waiting_on_min_off_is_not_reverted(hass, world):  # noqa: F811
     with freeze_time(TRIGGER) as frozen:
         await parked(hass, frozen)

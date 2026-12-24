@@ -8,7 +8,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 import homeassistant.util.dt as dt_util
 from . import eco_switches_signal
 from .element_health import DRAW_W, to_watts
-from .fleet import NO_READING, SurplusReading
+from .fleet import NO_READING, SURPLUS_GIVE_WAY_WAIT_SECONDS, SurplusReading
 from .temperature_filter import finite
 from .switch import (
     DEFAULT_BOOST_ENABLED,
@@ -383,6 +383,12 @@ class SurplusBoostMixin:
         else:
             self._boost_heating_since = None
 
+    @callback
+    def _surplus_room_wait_over(self, _now) -> None:
+        """The wait for the heater this one made room for is over."""
+        self._surplus_room_timer = None
+        self._fleet.expire_surplus_room(self._entry_id, dt_util.utcnow())
+
     async def _async_surplus_boost_lockout_ended(self, _now) -> None:
         """Let the surplus count again."""
         self._surplus_boost_lockout_timer = None
@@ -735,6 +741,16 @@ class SurplusBoostMixin:
         self._surplus_boost_locked_until = now + lockout
         # A give-way wait is the one the fleet may shorten (_surplus_room_returned).
         self._surplus_gave_way_until = self._surplus_boost_locked_until if giving_way else None
+        if giving_way:
+            # And one this heater looks at itself once the wait for the other
+            # is over: that one may never ask again (expire_surplus_room). An
+            # earlier give-way's timer goes, or it would end this wait early
+            # (which takes three heaters to get to).
+            if self._surplus_room_timer is not None:
+                self._surplus_room_timer()
+            self._surplus_room_timer = async_call_later(
+                self.hass, SURPLUS_GIVE_WAY_WAIT_SECONDS, self._surplus_room_wait_over
+            )
         self._surplus_lock_reason = "fit"
         self._boost_heating_since = None
         if self._surplus_boost_lockout_timer is not None:

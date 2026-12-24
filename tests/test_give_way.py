@@ -12,8 +12,10 @@ The fleet's own rules are unit-tested in test_fleet_give_way.py.
 from datetime import timedelta
 
 from freezegun import freeze_time
+import pytest
 from homeassistant.const import STATE_OFF, STATE_ON
 import homeassistant.util.dt as dt_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.generic_water_heater import (
     CONF_SURPLUS_BOOST_GIVE_WAY,
@@ -27,7 +29,10 @@ from custom_components.generic_water_heater.water_heater_const import (
     SURPLUS_BOOST_LOCKOUT,
     SURPLUS_GIVE_WAY_LOCKOUT,
 )
-from custom_components.generic_water_heater.fleet import SURPLUS_GIVE_WAY_TRIAL_SECONDS
+from custom_components.generic_water_heater.fleet import (
+    SURPLUS_GIVE_WAY_TRIAL_SECONDS,
+    SURPLUS_GIVE_WAY_WAIT_SECONDS,
+)
 from tests.test_integration_setup import (  # noqa: F401  (fixtures)
     DOWNSTAIRS_SWITCH,
     DOWNSTAIRS_SENSOR,
@@ -248,6 +253,64 @@ async def test_heat_inside_the_hot_tolerance_is_not_a_boost_and_does_not_give_wa
         down = entities(hass)["Downstairs"]
         assert not down._fleet.surplus_giving_way(down._entry_id)
         assert DOWNSTAIRS_SWITCH not in commanded(world["turn_off"])
+
+
+@pytest.mark.parametrize("leaves", ["turned_off", "target_lowered"])
+async def test_a_tank_that_leaves_before_starting_gives_the_room_back(hass, world, leaves):  # noqa: F811
+    """Turned off, or given a target it already has, after the boost stepped
+    aside and before it started: it never asks again, and the boost sat out the
+    whole 22 minutes (review, 2026-12-24)."""
+    with freeze_time(T0) as frozen:
+        supply = Supply(hass, pv=3800, house=650)
+        await boosting_downstairs(hass, frozen, supply)
+        up = entities(hass)["Upstairs"]
+        down = entities(hass)["Downstairs"]
+        await shower(hass, supply)
+        await run(hass, frozen, supply, 10)
+        assert hass.states.get(DOWNSTAIRS_SWITCH).state == STATE_OFF, "test premise"
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_OFF, "test premise"
+        released = down._surplus_boost_locked_until - SURPLUS_GIVE_WAY_LOCKOUT
+        if leaves == "turned_off":
+            await up.async_turn_off()
+        else:
+            await up.async_set_temperature(temperature=20.0)
+        await hass.async_block_till_done()
+
+        # Still off just inside the wait, back just after it: the timer is all
+        # that measures the wait, so an early one has to show here.
+        inside = released + timedelta(seconds=SURPLUS_GIVE_WAY_WAIT_SECONDS - 10)
+        await run(hass, frozen, supply, (inside - dt_util.utcnow()).total_seconds())
+        assert hass.states.get(DOWNSTAIRS_SWITCH).state == STATE_OFF
+        await run(hass, frozen, supply, 60)
+        assert hass.states.get(DOWNSTAIRS_SWITCH).state == STATE_ON
+
+
+async def test_a_second_give_way_drops_the_first_ones_look(hass, world, monkeypatch):  # noqa: F811
+    """The look at the end of the wait is for the latest give-way. A first one
+    left armed would end the second wait early (it takes a third heater to get
+    there, so the two releases are called directly)."""
+    with freeze_time(T0) as frozen:
+        supply = Supply(hass, pv=3800, house=650)
+        await boosting_downstairs(hass, frozen, supply)
+        down = entities(hass)["Downstairs"]
+        looked = []
+        monkeypatch.setattr(down._fleet, "surplus_giving_way", lambda entry_id: True)
+        monkeypatch.setattr(
+            down._fleet, "expire_surplus_room", lambda entry_id, now: looked.append(now)
+        )
+
+        async def later(seconds):
+            frozen.tick(timedelta(seconds=seconds))
+            async_fire_time_changed(hass, dt_util.utcnow())
+            await hass.async_block_till_done()
+
+        await down._async_surplus_fit_release(dt_util.utcnow())
+        await later(300)
+        await down._async_surplus_fit_release(dt_util.utcnow())
+        await later(SURPLUS_GIVE_WAY_WAIT_SECONDS - 1)
+        assert looked == []
+        await later(2)
+        assert len(looked) == 1
 
 
 async def test_a_disinfection_cycle_above_its_normal_target_does_not_ask(hass, world, monkeypatch):  # noqa: F811

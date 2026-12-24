@@ -110,6 +110,9 @@ idle only means the relay does not read on: an ON held back by `min_off_duration
 or the stagger read as a tank at target, the bypass ended, the gate parked the tank and the ON was
 dropped. Deliberately not a comparison with the target: inside the hysteresis band control has
 decided not to heat, and a comparison would keep Smart Eco off until the tank cooled and reheated.
+The 60 s count runs on through later passes that find the tank still satisfied. Until the
+2026-12-24 review a second pass dropped it and a third armed it anew, so passes under 30 s apart
+held the pause for good.
 
 ### A load shed is not a satisfied tank
 
@@ -767,7 +770,12 @@ way while downstairs boosted to 49.
   whose failures are its own. `adopt_surplus` must
   not clear the request (the heater re-adopts its claim on every pass before the release is
   checked: the first build did, and the boost never left); it clears only a request spent by a
-  release the heater then overrode.
+  release the heater then overrode. It also looks for itself when the wait for the asker is over
+  (`_surplus_room_timer` → `fleet.expire_surplus_room`, its own rooms only, timed by that timer and
+  not the clock): a room mark was otherwise looked at only on its asker's next ask, and an asker
+  turned off, shed or given a lower target never asks, so the boost sat out all 22 minutes (review,
+  2026-12-24). Not from `release_surplus`: an attribute-only switch update reading off calls that
+  while the asker waits.
 - **The asker** waits for the yielder's claim to be gone (`SURPLUS_MAKING_ROOM`, up to
   `SURPLUS_GIVE_WAY_WAIT_SECONDS`, 10 min), then passes the settle and is admitted with
   `made_room`, and its start is a probe (`_surplus_trial`), so a swap that fails doubles the
@@ -1002,15 +1010,17 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 
 ## Open items
 
-- **A review of the whole integration was asked for on 2026-12-24 (bugs, unwanted scenarios,
-  improvements). Not started.** Findings go to the owner first: behaviour is his to decide.
+- **Whole-integration review, asked for and done on 2026-12-24; its two bugs are fixed in 4.9.1,
+  released the same day, not yet seen on hardware.** A pause "until the tank is satisfied" never ended while control
+  passed more often than every 30 s, and a boost that gave way to a tank that then left sat out all
+  22 minutes. Known, not fixed: reloading the heater that stepped aside, during the wait, forgets
+  that the fleet may shorten its lockout (`_surplus_gave_way_until` is not restored), so it sits
+  out what is left of the 22 minutes.
 
 - **A boost gives way to a colder tank (4.9.0), written 2026-12-19, released 2026-12-23, running
   on the owner's install since 2026-12-24** (loaded without an error; the option took its default,
   on, with no options save). No swap seen on hardware yet. The second review's last fix (the
-  wait following the room) was mutation-tested, not reviewed again: `_surplus_room_returned` in
-  `water_heater_surplus.py`, and `_tell_room`, `_waiting_for_room` and `unregister` in `fleet.py`,
-  are where a review starts.
+  wait following the room) was covered by the 2026-12-24 whole-integration review.
   See its section. To see on hardware: with downstairs boosting past its normal target and
   upstairs below its own on a held-back array, downstairs goes off within seconds of upstairs
   asking, `fleet_hold_reason` on upstairs reads `surplus: a boost is making room` until then,

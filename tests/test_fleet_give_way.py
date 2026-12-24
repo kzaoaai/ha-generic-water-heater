@@ -586,3 +586,45 @@ def test_an_asker_that_stops_asking_or_goes_gives_the_room_back():
     start = swap_admitted(fleet)
     fleet.unregister(UP, at(start + 30))
     assert told.times[-1] == at(start + 30)
+
+
+def test_a_heater_that_has_waited_gets_its_room_back_without_the_asker():
+    """The heater that made the room looks when its own timer ends the wait:
+    an asker turned off or shed never asks again to be looked at."""
+    fleet, told = build_told()
+    boosting(fleet)
+    short_tank_asks(fleet, LATER, spare(300, curtailed=True))
+    fleet.mark_surplus_releasing(DOWN)
+    fleet.release_surplus(DOWN, at(LATER + 5))
+    fleet.release_surplus(UP, at(LATER + 6))  # turned off before it started
+
+    # The timer is the measure: a clock stepped back since does not matter.
+    stepped = at(LATER - 60)
+    fleet.expire_surplus_room(DOWN, stepped)
+    assert told.times == [stepped]
+    assert fleet.surplus_snapshot()["room_for"] == {}
+
+
+def test_a_heater_that_made_no_room_ends_nobodys_wait():
+    fleet, told = build_told()
+    boosting(fleet)
+    short_tank_asks(fleet, LATER, spare(300, curtailed=True))
+    fleet.expire_surplus_room(UP, at(LATER + 700))
+    assert fleet.surplus_snapshot()["room_for"] == {UP: DOWN}
+    assert told.times == []
+
+
+def test_a_boost_still_on_when_its_wait_ends_is_not_told():
+    fleet, told = build_told()
+    boosting(fleet)
+    short_tank_asks(fleet, LATER, spare(300, curtailed=True))
+    fleet.expire_surplus_room(DOWN, at(LATER + 700))
+    assert told.times == []
+    assert fleet.surplus_snapshot()["room_for"] == {}
+
+
+def test_looking_at_the_wait_does_not_cut_a_trial_short():
+    fleet, told = build_told()
+    start = swap_admitted(fleet)
+    fleet.expire_surplus_room(DOWN, at(LATER + 700))
+    assert told.times == [at(start + SURPLUS_GIVE_WAY_TRIAL_SECONDS)]

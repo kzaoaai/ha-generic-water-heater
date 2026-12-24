@@ -523,6 +523,7 @@ class GenericWaterHeater(
         # The end of a give-way wait, while that is what the lockout is: the
         # fleet may bring it forward (_surplus_room_returned).
         self._surplus_gave_way_until = None
+        self._surplus_room_timer = None
         self._runtime = runtime
         self._smart_eco_mode = runtime.get("smart_eco_mode", SMART_ECO_MODE_OFF)
         self._smart_eco_pause_reason = runtime.get("smart_eco_pause_reason")
@@ -1574,6 +1575,7 @@ class GenericWaterHeater(
             self._manual_performance_timer,
             self._stale_reading_timer,
             self._surplus_fit_timer,
+            self._surplus_room_timer,
             self._off_check_timer,
             self._eco_input_timer,
             self._eco_hold_timer,
@@ -1584,6 +1586,7 @@ class GenericWaterHeater(
         self._eco_input_timer = None
         self._eco_hold_timer = None
         self._surplus_fit_timer = None
+        self._surplus_room_timer = None
         self._stale_reading_timer = None
         self._manual_performance_timer = None
         self._sensor_outage_timer = None

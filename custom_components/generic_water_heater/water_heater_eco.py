@@ -847,7 +847,10 @@ class SmartEcoMixin:
                     60,
                     self._async_resume_smart_eco_after_idle,
                 )
-                return
+            # Also when the minute is already counting: a pass inside it used to
+            # drop the count, and the next one armed the timer anew, so passes
+            # under 30 s apart held the pause for good.
+            return
 
         self._smart_eco_idle_since = None
 

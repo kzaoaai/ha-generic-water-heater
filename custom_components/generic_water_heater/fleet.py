@@ -805,6 +805,23 @@ class HeaterFleet:
             return False
         return True
 
+    def expire_surplus_room(self, yielder_id: str, now: datetime) -> None:
+        """``yielder_id`` has sat out the wait for the heater it made room for.
+
+        Called by that heater's own timer. A mark is otherwise looked at only
+        when its asker asks again, and one turned off, shed or given a lower
+        target never does: the heater that stepped aside sat out its whole
+        lockout for nobody. The timer is the measure here, not the clock: a
+        clock stepped back would read as a wait not yet over, with nothing to
+        look again. Not done in release_surplus, which an attribute-only
+        switch update reading off also reaches while the asker waits.
+        """
+        askers = [asker for asker, key in self._room_for.items() if key == yielder_id]
+        for asker in askers:
+            del self._room_for[asker]
+        if askers and yielder_id not in self._surplus_claims:
+            self._tell_room(yielder_id, now)
+
     def note_surplus_heat(
         self,
         entry_id: str,
