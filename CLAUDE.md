@@ -1002,9 +1002,15 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 
 ## Open items
 
-- **A boost gives way to a colder tank (4.9.0), written 2026-12-19, released 2026-12-23.** Not
-  seen on hardware yet. The second review's last fix (the wait following the room) was
-  mutation-tested, not reviewed again.
+- **A review of the whole integration was asked for on 2026-12-24 (bugs, unwanted scenarios,
+  improvements). Not started.** Findings go to the owner first: behaviour is his to decide.
+
+- **A boost gives way to a colder tank (4.9.0), written 2026-12-19, released 2026-12-23, running
+  on the owner's install since 2026-12-24** (loaded without an error; the option took its default,
+  on, with no options save). No swap seen on hardware yet. The second review's last fix (the
+  wait following the room) was mutation-tested, not reviewed again: `_surplus_room_returned` in
+  `water_heater_surplus.py`, and `_tell_room`, `_waiting_for_room` and `unregister` in `fleet.py`,
+  are where a review starts.
   See its section. To see on hardware: with downstairs boosting past its normal target and
   upstairs below its own on a held-back array, downstairs goes off within seconds of upstairs
   asking, `fleet_hold_reason` on upstairs reads `surplus: a boost is making room` until then,
