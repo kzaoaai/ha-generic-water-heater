@@ -17,7 +17,7 @@ from homeassistant.helpers import issue_registry as ir
 import homeassistant.util.dt as dt_util
 from . import DOMAIN, SMART_ECO_MODE_OFF_UNTIL_TARGET, celsius_system
 from .element_health import DRAW_W, below_any_cutout, to_watts
-from .fleet import ADMIT, surplus_trial
+from .fleet import ADMIT, FleetDecision, surplus_trial
 from .reading_health import moved
 from .temperature_filter import finite
 from .water_heater_const import (
@@ -28,6 +28,7 @@ from .water_heater_const import (
     FIRST_READING_WITHIN,
     STALE_READING_AFTER,
     STALE_READING_BAND,
+    STARTUP_GRACE,
     SWITCH_UNAVAILABLE_AFTER,
     ISSUE_TEMPERATURE_SENSOR,
     ISSUE_TEMPERATURE_STALE,
@@ -794,15 +795,16 @@ class SwitchControlMixin:
                         self._current_temperature,
                         self._target_temperature - self._cold_tolerance,
                     )
-            elif self._current_operation == STATE_PERFORMANCE:
-                self._log_debug_decision(
-                    "manual switch ON while PERFORMANCE; no mode remap needed",
-                )
             else:
+                # Performance: no mode to remap, and so no control pass from
+                # one. Without this pass the failsafe was not asked, and a
+                # flip at the wall kept an element on with no reading of the
+                # tank until some other event came.
                 self._log_debug_decision(
                     "manual switch ON while mode=%s; no mode remap needed",
                     self._current_operation,
                 )
+                await self._async_control_heating()
             return
 
         if new_switch_state == STATE_OFF:
@@ -1248,7 +1250,14 @@ class SwitchControlMixin:
         # one heater at a time (fleet.py). An element already on is not asked
         # about; it is counted where it is seen (_sync_surplus_claim).
         decision = ADMIT
-        if (heater is None or heater.state != STATE_ON) and self._surplus_fit_applies():
+        if self._start_waits_for_grace():
+            # The grace's end runs control again; the retry is only a fallback.
+            decision = FleetDecision(
+                admitted=False,
+                retry_after=STARTUP_GRACE.total_seconds(),
+                reason="surplus: sized once Home Assistant has settled",
+            )
+        elif (heater is None or heater.state != STATE_ON) and self._surplus_fit_applies():
             distance, extra = self._surplus_distance()
             # Asked again after a stagger hold, an admitted heater is let
             # through on its claim: what it was let in on is the reading of

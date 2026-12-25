@@ -763,3 +763,20 @@ async def test_diagnostics_say_a_heater_is_waiting_for_its_first_reading(hass, w
     await hass.async_block_till_done()
     spoken = (await async_get_config_entry_diagnostics(hass, entry))["heater"]
     assert spoken["awaiting_first_reading"] is False
+
+
+async def test_a_wall_on_without_a_reading_is_switched_off_again(hass, world):
+    """Performance has no mode to remap to, and with no remap no control pass
+    ran: the element heated with no reading of the tank until some other event
+    came. (In electric the flip promotes to performance, and that ran one.)"""
+    await heating_in(hass, STATE_PERFORMANCE)
+    hass.states.async_set(UPSTAIRS_SENSOR, STATE_UNAVAILABLE)
+    await hass.async_block_till_done()
+    assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_OFF, "test premise"
+    world["turn_off"].clear()
+
+    hass.states.async_set(UPSTAIRS_SWITCH, STATE_ON)
+    await hass.async_block_till_done()
+
+    assert commanded(world["turn_off"]) == [UPSTAIRS_SWITCH]
+    assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_OFF

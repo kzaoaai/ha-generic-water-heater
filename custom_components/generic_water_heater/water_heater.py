@@ -519,6 +519,9 @@ class GenericWaterHeater(
         # _forecast_poor), so a reload restores them and never uses them.
         self._carried_surplus = False
         self._carried_forecast_poor = False
+        # The surplus fit was holding this heater's start when Home Assistant
+        # went down (_start_waits_for_grace).
+        self._carried_fit_hold = False
         self._surplus_boost_lockout_timer = None
         # The end of a give-way wait, while that is what the lockout is: the
         # fleet may bring it forward (_surplus_room_returned).
@@ -953,6 +956,19 @@ class GenericWaterHeater(
             # moving: a person asking for heat (see _retry_stale_reading).
             self._retry_stale_reading("operation mode")
 
+        if (
+            operation_mode == STATE_OFF
+            and mode_changes
+            and self._smart_eco_mode == SMART_ECO_MODE_OFF_UNTIL_TARGET
+        ):
+            # Before a cycle is ended below: ending it hands Smart Eco back by
+            # itself, with no pause, and can put the mode at OFF, where the
+            # pause further down sees no change to pause for. turn_off and the
+            # wall switch have been through this already.
+            await self._async_pause_smart_eco_for_manual_override(
+                "manual_off", source="operation_mode"
+            )
+
         # A person changing the mode mid-cycle takes the tank back. Ending the
         # cycle here rather than only in the select is what stops two things:
         # an orphaned _disinfecting flag that never clears, and -- far worse --
@@ -1056,6 +1072,10 @@ class GenericWaterHeater(
 
     async def async_added_to_hass(self):
         """Run when entity about to be added."""
+        # A renamed entity is removed and added again as the same object, with
+        # no reload of its entry: left set, this kept every timer that asks it
+        # (the eco holds, the dropped-OFF check) dead until the next reload.
+        self._removed = False
         await super().async_added_to_hass()
 
         # The meter link goes on the device THIS entity is registered on - the
@@ -1113,9 +1133,12 @@ class GenericWaterHeater(
                 )
             )
 
-        if self.hass.state is not CoreState.running:
+        if self.hass.state is not CoreState.running or self._startup_grace_active:
             # Only a Home Assistant start. A config-entry reload happens with
-            # every source entity already loaded, so it needs no grace.
+            # every source entity already loaded, so it needs no grace. A
+            # rename inside the grace took the timer that ends it: without a
+            # new one it never ended, and the gate parked nothing and no start
+            # on the surplus was made until the next reload.
             self._startup_grace_active = True
             self.async_on_remove(
                 async_at_started(self.hass, self._async_begin_startup_grace)
@@ -1370,6 +1393,9 @@ class GenericWaterHeater(
                 )
                 is True
             )
+            self._carried_fit_hold = str(
+                old_state.attributes.get("fleet_hold_reason") or ""
+            ).startswith("surplus")
             self._carried_forecast_poor = (
                 old_state.attributes.get("forecast_preheat_active") is True
                 and self._forecast_preheat is not None

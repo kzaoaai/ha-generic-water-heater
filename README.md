@@ -357,7 +357,7 @@ starts on and Boost starts off.
 
 Available Smart Eco Mode options:
 
-- `Off`: no Smart Eco policy enforcement.
+- `Off`: no Smart Eco policy enforcement. A tank the policy was holding off heats again, in `electric` (a disinfection cycle that was waiting: in `performance`). One you switched off yourself stays off while the pause that started is still running; after it, the policy holds the tank like any other.
 - `Off until target reached`: stands the policy down, then puts back whichever option was in force before, by itself, once the tank is satisfied. Described below.
 - `On until next manual control`: policy stops when manual control is detected.
 - `Auto Resume after Delay`: manual control pauses policy and resumes automatically after the configured delay.
@@ -442,6 +442,12 @@ the tank. The heater keeps the mode it had before the restart and controls to ta
 with Smart Eco State reading `Starting up`. A **true** condition is acted on at once. When the
 window ends, the condition is enforced as usual. The window is time-bounded, so a source that never
 comes back can't keep eco bypassed.
+
+With a `surplus_power_entity` set, a heater that is off does not start on surplus heat inside the
+window, because nothing is sized there: it reads `Waiting for more surplus` and is sized when the
+window ends. The same goes for a heater whose start was waiting on the surplus when Home Assistant
+went down, for as long as no eco input allows heat. Anything else that starts heat (the ON button,
+the utility, the template) is not delayed.
 
 A surplus boost that was running when Home Assistant went down is kept through the same window
 (4.6.7). The surplus entity reads inactive while it is missing, unavailable or inside its own
@@ -575,9 +581,15 @@ of the eco condition, and do not want to remember to switch the policy back on.
   operation mode at `off` and only its own restore branch lifts that, so without this the option
   would leave the tank sitting off, the opposite of what it is for. But whether an `off` came from
   the eco gate or from a person is decided at the moment you choose this mode and never guessed
-  afterwards: a tank *you* switched off stays off, and turning the tank off later ends the heating
+  afterwards: a tank *you* switched off stays off while this lasts, and turning the tank off later ends the heating
   rather than being reversed. An unscoped version of this made `off` unreachable for the whole
   duration of the bypass.
+- **Turning the tank off ends the bypass.** The policy it replaced comes back and is paused, as after
+  any other switch-off, so the next eco window does not switch the tank on again before that pause is
+  over. The one exception: with `Always ON` to come back to, only a switch-off at the wall does this,
+  because that policy ignores an OFF from the entity. The tank then stays off until the time bound
+  (or, if the bypass belonged to a disinfection cycle, only as long as `Always ON` has no reason to
+  heat: the OFF ends the cycle, and with it the bypass).
 - The Smart Eco State sensor reads `Off until the tank reaches target` while it is in effect.
 
 Always ON temporary override details:
@@ -746,7 +758,7 @@ for Smart Eco (**(eco)**: it only heats while the eco condition is met).
 | --- | --- |
 | `Off` | Inert. The default, and what a one-shot returns to when it completes. |
 | `Once` | One cycle **now**, even if the risk is still `Low`, without waiting for the eco condition: starting it sets Smart Eco to `Off until target reached`, which stands the policy down and gives it back by itself. Then clears back to `Off`. Switching to it while a `Once (eco)` cycle is already waiting upgrades that cycle in place. |
-| `Once (eco)` | One cycle now, but it only heats while the eco condition is met, then clears back to `Off`. It completes only if a single eco window is long enough to reach 60 °C and hold it for an hour. |
+| `Once (eco)` | One cycle now, but it only heats while the eco condition is met, then clears back to `Off`. It completes only if a single eco window is long enough to reach 60 °C and hold it for an hour. Switching to it (or to `As needed (eco)`) while a `Once` cycle is heating makes that cycle wait for the eco condition from then on, if Smart Eco was enforcing before it. |
 | `As needed` | Standing policy. Starts a cycle each time the risk turns `Elevated` (the interval has lapsed), standing Smart Eco down for it like `Once`. |
 | `As needed (eco)` | Standing policy, like `As needed`, but it only heats while the eco condition is met. |
 

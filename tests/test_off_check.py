@@ -11,7 +11,8 @@ from datetime import timedelta
 import logging
 
 from freezegun import freeze_time
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.helpers import entity_registry as er
 import homeassistant.util.dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -22,6 +23,7 @@ from tests.test_integration_setup import (  # noqa: F401  (fixtures)
     UPSTAIRS_SENSOR,
     UPSTAIRS_SWITCH,
     auto_enable_custom_integrations,
+    entities,
     setup_both,
     world,
 )
@@ -151,3 +153,25 @@ async def test_a_relay_that_keeps_refusing_is_warned_about_once(hass, world, cap
         for _ in range(3):
             await advance(hass, frozen, 30)
         assert caplog.text.count("still reads on") == 1
+
+
+async def test_a_renamed_heater_still_checks_its_off(hass, world):  # noqa: F811
+    """A rename removes the entity and adds the same object back, with no
+    reload: the flag its removal set stayed set, and every timer that asks it
+    was dead until the next one."""
+    with freeze_time(TRIGGER) as frozen:
+        await heating(hass)
+        er.async_get(hass).async_update_entity(
+            UPSTAIRS, new_entity_id="water_heater.renamed"
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS) is None
+        assert hass.states.get("water_heater.renamed") is not None, "test premise"
+        assert entities(hass)["Upstairs"]._removed is False
+
+        drop_offs(hass, world)
+        hass.states.async_set(UPSTAIRS_SENSOR, STATE_UNAVAILABLE)
+        await hass.async_block_till_done()
+        assert len(world["turn_off"]) == 1
+        await advance(hass, frozen, 31)
+        assert len(world["turn_off"]) == 2, "the dropped OFF was never sent again"

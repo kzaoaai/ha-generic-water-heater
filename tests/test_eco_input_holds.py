@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from freezegun import freeze_time
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -39,6 +40,20 @@ async def test_the_utility_counts_only_once_it_has_held(hass, world):  # noqa: F
         # Leaving it is not delayed.
         await set_state(hass, SOURCE, "Battery")
         assert not switch_on(hass)
+
+
+async def test_the_hold_still_runs_out_after_a_rename(hass, world):  # noqa: F811
+    """A rename re-adds the same object with no reload; its removal had left
+    the hold's timer refusing to be armed."""
+    with freeze_time(TRIGGER) as frozen:
+        await setup_inputs(hass, surplus=False, utility_hold_seconds=45)
+        registry = er.async_get(hass)
+        (heater,) = hass.states.async_entity_ids("water_heater")
+        registry.async_update_entity(heater, new_entity_id="water_heater.renamed")
+        await hass.async_block_till_done()
+        await set_state(hass, SOURCE, "Utility")
+        await tick(hass, frozen, 50)
+        assert switch_on(hass)
 
 
 async def test_a_utility_flip_shorter_than_the_hold_starts_nothing(hass, world):  # noqa: F811

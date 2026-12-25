@@ -75,6 +75,25 @@ changes**, because one line later the gate is no longer enforcing and the two ar
 indistinguishable. An unscoped un-park energises a tank its owner switched off, and reverses every
 later `turn_off` for the duration — making `off` unreachable.
 
+Both modes that stand the gate down ask one test, `parked` in `async_set_smart_eco_mode`: OFF while
+the policy is enforcing. A person's OFF pauses the policy, so it does not pass while that pause
+runs; once a timed pause is over the gate owns the OFF, and would lift it at the next surplus. Until
+2026-12-25 only "Off until target" un-parked: plain `Off`, chosen while the gate was blocking, left
+the tank at OFF for good (wh25-3). It comes back in electric even where the gate had parked
+`performance`, which nothing would bound with the policy off. The test no longer asks for a false
+condition: a park the condition came back to under a shed is still the gate's.
+
+A person's OFF during "Off until target" ends the bypass (wh25-4, 2026-12-25). It used to leave it
+in force, and the end of its disinfection cycle or its time bound then gave the policy back with no
+pause, so the next surplus switched on a tank its owner had switched off.
+`_async_pause_smart_eco_for_manual_override` puts the previous policy back first, with no control
+pass in between, and lets it take the OFF like any other. Exception: with `always_on` to go back to,
+an OFF from the entity leaves a bypass the person chose alone, because that policy ignores one and
+the tank would heat on. Not solved for a cycle's bypass there: the OFF ends the cycle, which hands
+`always_on` back, and that heats again if its condition is true (as before).
+`async_set_operation_mode` asks before it ends a cycle, since ending one hands the policy back by
+itself.
+
 Related trap: `set_operation_mode` does not touch `smart_eco_last_heating_mode` on the OFF path, so
 whatever is in there — possibly `performance` — is what a restore resumes. An unbounded
 `performance` run is this integration's worst failure mode and has happened twice.
@@ -274,7 +293,9 @@ so). On a Fahrenheit install only the meter judges. The legionella sensor reads 
 sensor itself, so a sensor stuck at or above 60 C can still be credited toward a hold there. A
 wall-switch ON that changes the mode goes through `async_set_operation_mode` and so is asking for
 heat; one pressed ON in `performance` remaps no mode and is not: the
-failsafe switches it off again, as it does for a lost reading.
+failsafe switches it off again, as it does for a lost reading. (Until 2026-12-25 it did not: that
+branch of `_async_handle_manual_switch_override` ran no control pass, so the element stayed on with
+no reading until some other event came. wh25-6.)
 
 ### `performance` never reports idle
 
@@ -355,6 +376,17 @@ one-shot at the end left the cycle at electric, heating to the normal target and
 (a review's repro). A tank restored at OFF needs no handover: the gate restores
 `smart_eco_last_heating_mode`, which the start set to PERFORMANCE. The cost: a tank restored at
 electric heats to its normal target for the rest of the grace before the cycle takes over.
+
+**No start on the surplus inside the grace** (wh25-5, 2026-12-25; only with a surplus power sensor).
+The fit sizes nothing there, and `_heat_depends_on_surplus` being false let the start through
+unsized: a tank held back beside its running sibling was switched on by a restart, released when the
+grace ended, and locked out. `_start_waits_for_grace` defers it with a fleet hold; the grace's end
+runs control and sizes it. It also defers a tank the fit was holding when Home Assistant went down
+(`_carried_fit_hold`, from the restored `fleet_hold_reason`) while the policy enforces and no input
+allows heat yet, because the surplus entity is usually still missing then and the restored electric
+would start it. That carry only ever withholds a start, so it is not one for `_carry_in_force`. A
+tank restored at electric that nothing was holding still starts, as before: that is the grace's
+recorded design.
 
 The boost's inputs are carried through the same window (4.6.7). The grace kept the mode, but the
 boost needs `_surplus_active`, and a surplus entity that is missing, unavailable or inside its own
@@ -483,6 +515,12 @@ control"): that is a lasting stop, and clearing it handed the tank to eco for go
 ended (a review's repro), so there "Once (eco)" still runs at once, as before. Open: "Once (eco)"
 on a tank a person switched ON (`manual_on_wait_idle`, or electric under a timed pause) also runs
 at once with no eco wait; that pause ends only on a satisfied tank, which PERFORMANCE never is.
+
+The choice between waiting and not can change while a cycle runs, both ways. "Once" over a waiting
+"(eco)" cycle takes out the bypass; "(eco)" over a running "Once" gives it back and the gate parks
+the cycle, still a cycle (wh25-2, 2026-12-25; before, the select read "(eco)" while the element
+heated on to the 8 h bound). A bypass a person chose on the Smart Eco select for a waiting cycle is
+theirs and stays.
 
 A cycle that stands eco down (`_off_until_target_for_disinfection`) is bounded by
 `DISINFECTION_BYPASS_HOURS` (8 h, 4.6.1), not `smart_eco_manual_off_resume_hours`: at 3 h a 200 L /
@@ -1009,6 +1047,18 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 ---
 
 ## Open items
+
+- **Six fixes from the 2026-12-25 review of the energy integrations (wh25-1 to wh25-6), written and
+  released (4.9.2) the same day, not seen on hardware.** wh25-2 to wh25-6 are described in their sections.
+  wh25-1: renaming the heater's entity removes it and adds the same object back with no reload, and
+  `_removed` stayed set, so the eco holds and the dropped-OFF check did nothing until the next
+  reload; `async_added_to_hass` clears it, and arms the startup grace again when the rename came
+  inside it (a review: its end timer went with the removal, so the grace never ended). Every new
+  guard was mutation-tested in a copy; the one not covered says so in its comment. To see on
+  hardware: `Off` chosen while Smart Eco State reads `Blocked by eco condition` starts the tank; a
+  tank switched off during `Off until target reached` reads as paused and stays off through the next
+  surplus; after a restart with one tank heating on the surplus and the other waiting, the second
+  reads `Waiting for more surplus` until the 3 minutes are over.
 
 - **Whole-integration review, asked for and done on 2026-12-24; its two bugs are fixed in 4.9.1,
   released the same day, not yet seen on hardware.** A pause "until the tank is satisfied" never ended while control

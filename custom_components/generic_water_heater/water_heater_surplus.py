@@ -447,11 +447,15 @@ class SurplusBoostMixin:
         surplus it does not need).
 
         Never during the startup grace: nothing there is judged yet, and a
-        restart must not operate the relay for a reading it has just met.
+        restart must not operate the relay for a reading it has just met. A
+        start is not made there either (_start_waits_for_grace).
         """
+        return not self._startup_grace_active and self._heat_hangs_on_surplus()
+
+    def _heat_hangs_on_surplus(self) -> bool:
+        """_heat_depends_on_surplus, asked inside the startup grace as well."""
         if (
-            self._startup_grace_active
-            or not self._surplus_active
+            not self._surplus_active
             or self._surplus_boost_locked()
             or self._load_shed
         ):
@@ -467,6 +471,31 @@ class SurplusBoostMixin:
         # gate: the thermostat's own heat goes on without the surplus, and only
         # the boost's heat above it is the surplus's.
         return self._surplus_boost_active() and not self._normal_control_heats()
+
+    def _start_waits_for_grace(self) -> bool:
+        """Whether a start is put off to the end of the startup grace.
+
+        The fit sizes nothing inside the grace, so an element that reads off
+        was let on unsized there: a tank the fit had been holding back beside
+        its sibling was switched on by a restart, and off again when the grace
+        ended. So surplus heat does not start inside it. Nor does the start of
+        a tank the fit was holding when Home Assistant went down, while no eco
+        input allows heat yet: its operation mode was left at electric, which
+        the grace would otherwise take as a mode to control to. An element
+        that is on is left alone, and heat something else allows (a person,
+        the utility, the template) starts as it always has.
+        """
+        if (
+            self._surplus_power_entity is None
+            or not self._startup_grace_active
+            or self._element_reads_on()
+        ):
+            return False
+        return self._heat_hangs_on_surplus() or (
+            self._carried_fit_hold
+            and self._is_smart_eco_enforcing()
+            and not self._eco_condition_met
+        )
 
     def _surplus_fit_applies(self) -> bool:
         return self._surplus_power_entity is not None and self._heat_depends_on_surplus()

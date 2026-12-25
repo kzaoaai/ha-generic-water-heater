@@ -30,6 +30,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
 )
 from homeassistant.core import CoreState, State
+from homeassistant.helpers import entity_registry as er
 import homeassistant.util.dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
@@ -45,6 +46,7 @@ from custom_components.generic_water_heater import (
     CONF_SURPLUS_STATE,
     CONF_UTILITY_ENTITY,
     CONF_UTILITY_STATE,
+    SMART_ECO_MODE_AUTO_RESUME,
     SMART_ECO_MODE_OFF,
 )
 from custom_components.generic_water_heater.config_flow import (
@@ -768,6 +770,134 @@ async def test_a_restart_operates_no_relay_for_the_fit_until_the_grace_is_over(h
         assert len(world["turn_off"]) == 1
         await run(hass, frozen, supply, 300)
         assert len(world["turn_off"]) == 1
+
+
+HELD = "surplus: not enough to carry this heater"
+
+
+async def restart_beside_a_running_sibling(hass, *, held=HELD, mode="electric", **extra):
+    """Downstairs heats on the surplus; upstairs is off, below its threshold."""
+    mock_restore_cache(
+        hass,
+        (
+            State(UPSTAIRS, mode, {
+                "temperature": 48,
+                "smart_eco_mode": SMART_ECO_MODE_AUTO_RESUME,
+                "smart_eco_last_heating_mode": "electric",
+                "surplus_active": True,
+                "fleet_hold_reason": held,
+            }),
+            State(DOWNSTAIRS, "electric", {
+                "temperature": 45,
+                "smart_eco_mode": SMART_ECO_MODE_AUTO_RESUME,
+                "smart_eco_last_heating_mode": "electric",
+                "surplus_active": True,
+            }),
+        ),
+    )
+    hass.states.async_set(DOWNSTAIRS_SWITCH, STATE_ON)
+    hass.states.async_remove(PV_EXCESS)
+    hass.set_state(CoreState.starting)
+    await setup_pair(hass, **extra)
+
+
+async def finish_starting(hass):
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+
+async def test_a_restart_does_not_switch_on_the_tank_the_fit_was_holding(hass, world):  # noqa: F811
+    """The fit sizes nothing inside the grace, and that let the held tank on:
+    two elements on a surplus that carries one, then the late one off again and
+    locked out for half an hour. The surplus entity is missing at first, as it
+    is at a real start, and the restored electric is not a reason either."""
+    with freeze_time(T0) as frozen:
+        await restart_beside_a_running_sibling(hass)
+        supply = Supply(hass, pv=2300, house=600, full=False)
+        await run(hass, frozen, supply, 30)
+        await finish_starting(hass)
+        await run(hass, frozen, supply, 30)
+        hass.states.async_set(PV_EXCESS, STATE_ON)
+        await run(hass, frozen, supply, STARTUP_GRACE.total_seconds() - 40)
+        assert entities(hass)["Upstairs"]._startup_grace_active, "test premise"
+        assert ons(world, UPSTAIRS_SWITCH) == 0
+        assert label(hass, UPSTAIRS) == WAITING
+        assert relay(hass, DOWNSTAIRS_SWITCH) == STATE_ON
+        # A heater already on is waiting for nothing.
+        assert hass.states.get(DOWNSTAIRS).attributes["fleet_hold_reason"] is None
+
+        await run(hass, frozen, supply, 120)
+        assert ons(world, UPSTAIRS_SWITCH) == 0
+        assert offs(world, DOWNSTAIRS_SWITCH) == 0
+        assert hass.states.get(UPSTAIRS).attributes["surplus_boost_locked_until"] is None
+
+        # The sun comes out: sized as usual, and let on.
+        supply.pv = 4500
+        await run(hass, frozen, supply, 120)
+        assert relay(hass, UPSTAIRS_SWITCH) == STATE_ON
+
+
+async def test_a_rename_inside_the_grace_does_not_make_it_endless(hass, world):  # noqa: F811
+    """The rename's removal cancels the timer that ends the grace, and Home
+    Assistant is already running when the entity comes back."""
+    with freeze_time(T0) as frozen:
+        await restart_beside_a_running_sibling(hass)
+        supply = Supply(hass, pv=6000, house=600, full=False)
+        await run(hass, frozen, supply, 30)
+        await finish_starting(hass)
+        hass.states.async_set(PV_EXCESS, STATE_ON)
+        await run(hass, frozen, supply, 30)
+        upstairs = entities(hass)["Upstairs"]
+        assert upstairs._startup_grace_active, "test premise"
+        er.async_get(hass).async_update_entity(
+            UPSTAIRS, new_entity_id="water_heater.renamed"
+        )
+        await hass.async_block_till_done()
+
+        await run(hass, frozen, supply, STARTUP_GRACE.total_seconds() + 120)
+        assert not upstairs._startup_grace_active
+        assert relay(hass, UPSTAIRS_SWITCH) == STATE_ON
+
+
+async def test_the_grace_delays_no_start_the_surplus_does_not_decide(hass, world):  # noqa: F811
+    """On the utility the heat is the utility's, and a tank that was not being
+    held keeps its restored mode, as it always has."""
+    with freeze_time(T0) as frozen:
+        await restart_beside_a_running_sibling(hass, source="Utility", stagger=0.0)
+        supply = Supply(hass, pv=2300, house=600, full=False)
+        await run(hass, frozen, supply, 10)
+        assert relay(hass, UPSTAIRS_SWITCH) == STATE_ON
+
+
+async def test_the_grace_delays_no_start_the_fit_was_not_holding(hass, world):  # noqa: F811
+    with freeze_time(T0) as frozen:
+        await restart_beside_a_running_sibling(hass, held=None, stagger=0.0)
+        supply = Supply(hass, pv=2300, house=600, full=False)
+        await run(hass, frozen, supply, 10)
+        assert relay(hass, UPSTAIRS_SWITCH) == STATE_ON
+
+
+async def test_the_grace_delays_nothing_without_the_power_sensor(hass, world):  # noqa: F811
+    with freeze_time(T0) as frozen:
+        await restart_beside_a_running_sibling(hass, power=False, stagger=0.0)
+        hass.states.async_set(PV_EXCESS, STATE_ON)
+        supply = Supply(hass, pv=2300, house=600, full=False)
+        await run(hass, frozen, supply, 10)
+        assert relay(hass, UPSTAIRS_SWITCH) == STATE_ON
+
+
+async def test_a_person_can_start_the_held_tank_inside_the_grace(hass, world):  # noqa: F811
+    with freeze_time(T0) as frozen:
+        await restart_beside_a_running_sibling(hass, stagger=0.0)
+        supply = Supply(hass, pv=2300, house=600, full=False)
+        await run(hass, frozen, supply, 10)
+        assert relay(hass, UPSTAIRS_SWITCH) == STATE_OFF, "test premise"
+        await hass.services.async_call(
+            "water_heater", "turn_on", {"entity_id": UPSTAIRS}, blocking=True
+        )
+        await run(hass, frozen, supply, 10)
+        assert relay(hass, UPSTAIRS_SWITCH) == STATE_ON
 
 
 async def test_the_reason_for_a_wait_survives_a_reload(hass, world):  # noqa: F811

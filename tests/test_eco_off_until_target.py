@@ -16,6 +16,9 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from unittest.mock import patch
 
 from custom_components.generic_water_heater import (
+    DOMAIN,
+    SERVICE_RELEASE,
+    SERVICE_SHED,
     SMART_ECO_MODE_ALWAYS_ON,
     SMART_ECO_MODE_AUTO_RESUME,
     SMART_ECO_MODE_OFF,
@@ -26,7 +29,9 @@ from tests.test_integration_setup import (  # noqa: F401  (fixtures)
     PV_EXCESS,
     TRIGGER,
     UPSTAIRS_SENSOR,
+    UPSTAIRS_SWITCH,
     auto_enable_custom_integrations,
+    commanded,
     setup_both,
     world,
 )
@@ -667,3 +672,294 @@ async def test_an_old_label_in_a_service_call_is_rejected(hass, world):  # noqa:
             "select", "select_option",
             {"entity_id": LEG_SELECT, "option": "Disinfect"}, blocking=True,
         )
+
+
+# ---------------------------------------------------------------------------
+# Plain "Off" on a tank the gate had parked
+# ---------------------------------------------------------------------------
+
+
+async def test_choosing_off_lifts_the_gates_park(hass, world):  # noqa: F811
+    """"Off" means no policy, so the tank heats regardless. Chosen while the
+    gate blocks (when a person most wants it), it left the tank at OFF for
+    good: only the gate's own restore lifts its park."""
+    await blocked(hass)
+    assert hass.states.get(UPSTAIRS).state == "off", "test premise"
+
+    await eco(hass, "Off")
+
+    assert eco_mode(hass) == SMART_ECO_MODE_OFF
+    assert hass.states.get(UPSTAIRS).state == "electric"
+    assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_ON
+
+
+@pytest.mark.parametrize("option", ["Off", "Off until target reached"])
+async def test_a_park_left_standing_by_a_shed_is_lifted_too(hass, world, option):  # noqa: F811
+    """The condition came back while the balancer held the tank, so the gate had
+    not lifted its park yet. Standing the gate down then left it at OFF."""
+    await blocked(hass)
+    await hass.services.async_call(
+        DOMAIN, SERVICE_SHED, {"entity_id": UPSTAIRS}, blocking=True
+    )
+    hass.states.async_set(PV_EXCESS, "on")
+    await hass.async_block_till_done()
+    assert hass.states.get(UPSTAIRS).state == "off", "test premise"
+
+    await eco(hass, option)
+    assert hass.states.get(UPSTAIRS_SWITCH).state == "off", "a shed outranks it"
+    await hass.services.async_call(
+        DOMAIN, SERVICE_RELEASE, {"entity_id": UPSTAIRS}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(UPSTAIRS).state == "electric"
+
+
+async def test_choosing_off_does_not_bring_back_a_parked_performance(hass, world):  # noqa: F811
+    """With the policy off nothing bounds a performance run."""
+    await setup_both(hass)
+    await set_mode(hass, "performance")
+    await eco(hass, "Always ON")
+    with freeze_time(TRIGGER):
+        hass.states.async_set(PV_EXCESS, "off")
+        await hass.async_block_till_done()
+    attrs = hass.states.get(UPSTAIRS).attributes
+    assert hass.states.get(UPSTAIRS).state == "off", "test premise"
+    assert attrs["smart_eco_last_heating_mode"] == "performance", "test premise"
+
+    await eco(hass, "Off")
+
+    assert hass.states.get(UPSTAIRS).state == "electric"
+
+
+async def test_choosing_off_keeps_a_parked_cycle_a_cycle(hass, world):  # noqa: F811
+    """At electric a cycle banks no hold and runs on to its give-up."""
+    upstairs, _ = await setup_with_policy_blocked(hass)
+    await report_risk(hass, upstairs, "Elevated")
+    await pick_policy(hass, "Once (eco)")
+    assert hass.states.get(UPSTAIRS).state == "off", "test premise: waiting for eco"
+
+    await eco(hass, "Off")
+
+    assert hass.states.get(UPSTAIRS).attributes["disinfection_active"] is True
+    assert hass.states.get(UPSTAIRS).state == "performance"
+
+
+async def test_choosing_off_leaves_a_tank_a_person_switched_off(hass, world):  # noqa: F811
+    await blocked(hass)
+    await eco(hass, "Off")
+    await hass.services.async_call(
+        "water_heater", "turn_off", {"entity_id": UPSTAIRS}, blocking=True,
+    )
+    await eco(hass, "Auto Resume after Delay")
+    await hass.services.async_call(
+        "water_heater", "turn_on", {"entity_id": UPSTAIRS}, blocking=True,
+    )
+    await hass.services.async_call(
+        "water_heater", "turn_off", {"entity_id": UPSTAIRS}, blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert "Paused" in hass.states.get(UPSTAIRS).attributes["smart_eco_state"], (
+        "test premise: this OFF is a person's, and paused the policy"
+    )
+
+    await eco(hass, "Off")
+
+    assert hass.states.get(UPSTAIRS).state == "off"
+    assert hass.states.get(UPSTAIRS_SWITCH).state == "off"
+
+
+# ---------------------------------------------------------------------------
+# A person's OFF during the bypass is a manual OFF like any other
+# ---------------------------------------------------------------------------
+
+
+async def set_mode(hass, mode):
+    await hass.services.async_call(
+        "water_heater", "set_operation_mode",
+        {"entity_id": UPSTAIRS, "operation_mode": mode}, blocking=True,
+    )
+    await hass.async_block_till_done()
+
+
+async def pick_policy(hass, option):
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": LEG_SELECT, "option": option}, blocking=True,
+    )
+    await hass.async_block_till_done()
+
+
+async def off_by(hass, how):
+    if how == "turn_off":
+        await hass.services.async_call(
+            "water_heater", "turn_off", {"entity_id": UPSTAIRS}, blocking=True,
+        )
+    elif how == "set_operation_mode":
+        await set_mode(hass, "off")
+    else:
+        hass.states.async_set(UPSTAIRS_SWITCH, "off")
+    await hass.async_block_till_done()
+
+
+async def surplus_comes_and_goes(hass):
+    for state in ("on", "off", "on"):
+        hass.states.async_set(PV_EXCESS, state)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("how", ["turn_off", "set_operation_mode", "wall switch"])
+@pytest.mark.parametrize("bypass", ["Once", "select"])
+async def test_an_off_during_the_bypass_outlasts_the_next_eco_window(  # noqa: F811
+    hass, world, how, bypass
+):
+    """Ending the cycle handed eco back with no pause, so the next surplus
+    switched on a tank its owner had just switched off."""
+    with freeze_time(TRIGGER) as frozen:
+        upstairs, _ = await setup_with_policy_blocked(hass)
+        await report_risk(hass, upstairs, "Elevated")
+        if bypass == "Once":
+            await pick_policy(hass, "Once")
+        else:
+            await eco(hass, "Off until target reached")
+        frozen.tick(timedelta(seconds=120))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_ON, "test premise"
+
+        await off_by(hass, how)
+        assert hass.states.get(UPSTAIRS).state == "off"
+        assert eco_mode(hass) == SMART_ECO_MODE_AUTO_RESUME
+        world["turn_on"].clear()
+
+        frozen.tick(timedelta(minutes=10))
+        await surplus_comes_and_goes(hass)
+        assert hass.states.get(UPSTAIRS).state == "off"
+        assert UPSTAIRS_SWITCH not in commanded(world["turn_on"])
+
+        # And only for the length of a manual pause: then eco has it back.
+        frozen.tick(timedelta(hours=9))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS).state == "electric"
+
+
+async def test_turning_it_on_during_the_bypass_keeps_the_bypass(hass, world):  # noqa: F811
+    """Asking for heat is what the bypass already gives."""
+    await blocked(hass)
+    await eco(hass, "Off until target reached")
+
+    await hass.services.async_call(
+        "water_heater", "turn_on", {"entity_id": UPSTAIRS}, blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert eco_mode(hass) == SMART_ECO_MODE_OFF_UNTIL_TARGET
+
+
+async def test_a_repeated_off_is_not_a_person_ending_the_bypass(hass, world):  # noqa: F811
+    """Dashboards and HomeKit send back the mode in force."""
+    await blocked(hass)
+    await hass.services.async_call(
+        "water_heater", "turn_off", {"entity_id": UPSTAIRS}, blocking=True,
+    )
+    await eco(hass, "Off until target reached")
+    assert hass.states.get(UPSTAIRS).state == "off", "test premise"
+
+    await set_mode(hass, "off")
+
+    assert eco_mode(hass) == SMART_ECO_MODE_OFF_UNTIL_TARGET
+
+
+async def test_an_entity_off_does_not_bring_always_on_back_early(hass, world):  # noqa: F811
+    """Always ON ignores an OFF from the entity, so handing back to it here
+    would leave the tank heating against the press."""
+    await setup_both(hass)
+    hass.states.async_set(PV_EXCESS, "on")
+    await hass.async_block_till_done()
+    await eco(hass, "Always ON")
+    await eco(hass, "Off until target reached")
+
+    await off_by(hass, "turn_off")
+
+    assert hass.states.get(UPSTAIRS).state == "off"
+    assert eco_mode(hass) == SMART_ECO_MODE_OFF_UNTIL_TARGET
+
+
+@pytest.mark.parametrize("surplus", ["off", "on"])
+async def test_a_wall_off_brings_always_on_back_paused(hass, world, surplus):  # noqa: F811
+    """The one OFF Always ON does answer, with its timed override. Paused before
+    any control pass: with the surplus on, one in between would have switched
+    the element on again against the press."""
+    with freeze_time(TRIGGER) as frozen:
+        # No stagger: it would hold the wrong ON back and hide it.
+        await setup_both(hass, stagger_seconds=0.0)
+        hass.states.async_set(PV_EXCESS, surplus)
+        await eco(hass, "Always ON")
+        await eco(hass, "Off until target reached")
+        frozen.tick(timedelta(seconds=120))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_ON, "test premise"
+
+        world["turn_on"].clear()
+        await off_by(hass, "wall switch")
+        assert eco_mode(hass) == SMART_ECO_MODE_ALWAYS_ON
+        assert UPSTAIRS_SWITCH not in commanded(world["turn_on"])
+        frozen.tick(timedelta(minutes=10))
+        await surplus_comes_and_goes(hass)
+        assert hass.states.get(UPSTAIRS).state == "off"
+
+
+# ---------------------------------------------------------------------------
+# From "Once" back to "(eco)" while the cycle runs
+# ---------------------------------------------------------------------------
+
+
+async def test_moving_between_two_policies_that_do_not_wait_changes_nothing(hass, world):  # noqa: F811
+    upstairs, _ = await setup_with_policy_blocked(hass)
+    await report_risk(hass, upstairs, "Elevated")
+    await pick_policy(hass, "Once")
+
+    await pick_policy(hass, "As needed")
+
+    assert eco_mode(hass) == SMART_ECO_MODE_OFF_UNTIL_TARGET
+    assert hass.states.get(UPSTAIRS).state == "performance"
+
+
+@pytest.mark.parametrize("option", ["Once (eco)", "As needed (eco)"])
+async def test_choosing_eco_mid_cycle_makes_the_cycle_wait(hass, world, option):  # noqa: F811
+    """The way in was handled and the way back was not: the select read "(eco)"
+    while the element heated on with the condition false."""
+    upstairs, _ = await setup_with_policy_blocked(hass)
+    await report_risk(hass, upstairs, "Elevated")
+    await pick_policy(hass, "Once")
+    assert hass.states.get(UPSTAIRS).state == "performance", "test premise"
+
+    await pick_policy(hass, option)
+
+    attrs = hass.states.get(UPSTAIRS).attributes
+    assert attrs["smart_eco_mode"] == SMART_ECO_MODE_AUTO_RESUME
+    assert attrs["disinfection_active"] is True
+    assert hass.states.get(UPSTAIRS).state == "off"
+    assert hass.states.get(UPSTAIRS_SWITCH).state == "off"
+
+    # The window opens, and it is still a cycle.
+    hass.states.async_set(PV_EXCESS, "on")
+    await hass.async_block_till_done()
+    assert hass.states.get(UPSTAIRS).state == "performance"
+
+
+async def test_choosing_eco_mid_cycle_leaves_a_bypass_the_person_chose(hass, world):  # noqa: F811
+    """Taken out on the Smart Eco select for a cycle that was waiting: it is the
+    person's, and moving between two "(eco)" policies does not end it."""
+    upstairs, _ = await setup_with_policy_blocked(hass)
+    await report_risk(hass, upstairs, "Elevated")
+    await pick_policy(hass, "Once (eco)")
+    await eco(hass, "Off until target reached")
+    assert hass.states.get(UPSTAIRS).state == "performance", "test premise"
+
+    await pick_policy(hass, "As needed (eco)")
+
+    assert eco_mode(hass) == SMART_ECO_MODE_OFF_UNTIL_TARGET
+    assert hass.states.get(UPSTAIRS).state == "performance"

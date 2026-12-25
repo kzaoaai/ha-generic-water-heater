@@ -74,21 +74,34 @@ class SmartEcoMixin:
         if self._smart_eco_mode == mode and self._smart_eco_pause_reason is None:
             return
 
+        # Whether the OFF in front of us is the eco gate's park, not a
+        # person's, whose OFF pauses the policy (once a timed pause is over the
+        # gate owns that OFF too, and would lift it itself). Decided here for
+        # the two modes that stand the gate down: one line later it is no longer
+        # enforcing and the two cannot be told apart. Not asked of the eco condition too:
+        # a park the condition has since come back to, under a shed that kept
+        # the gate from lifting it, is still the gate's.
+        parked = (
+            self._current_operation == STATE_OFF and self._is_smart_eco_enforcing()
+        )
+        if mode == SMART_ECO_MODE_OFF and parked:
+            # Only the gate's own restore lifts its park, and with the policy
+            # off it never runs: the tank stayed at OFF for good after the
+            # owner had asked for it to heat regardless. Electric, even if the
+            # gate parked performance: nothing bounds a performance run with
+            # the policy off. A disinfection cycle takes its performance back
+            # in the control pass.
+            self._current_operation = STATE_ELECTRIC
+            self._debug_log("smart eco off: lifting the gate's park")
+
         if mode == SMART_ECO_MODE_OFF_UNTIL_TARGET:
             # Remember what to come back to. Re-selecting it while already in
             # it must not overwrite that with itself.
             if self._smart_eco_mode != SMART_ECO_MODE_OFF_UNTIL_TARGET:
                 self._smart_eco_previous_mode = self._smart_eco_mode
-                # Decide HERE whether the OFF in front of us is the eco gate's
-                # or a person's. One line later this mode is in force, the gate
-                # is no longer enforcing, and the two are indistinguishable --
-                # which is how a reclaim ends up energising a tank somebody
-                # switched off on purpose.
-                self._off_until_target_reclaim = (
-                    self._current_operation == STATE_OFF
-                    and self._is_smart_eco_enforcing()
-                    and not self._eco_condition_met
-                )
+                # Guessing this later is how a reclaim ends up energising a
+                # tank somebody switched off on purpose.
+                self._off_until_target_reclaim = parked
             self._smart_eco_off_until_target_since = dt_util.utcnow().isoformat()
         else:
             self._smart_eco_previous_mode = None
@@ -871,6 +884,27 @@ class SmartEcoMixin:
 
     async def _async_pause_smart_eco_for_manual_override(self, action: str, source: str) -> None:
         """Pause or stop Smart Eco according to current policy mode and override action."""
+        if (
+            action == "manual_off"
+            and self._smart_eco_mode == SMART_ECO_MODE_OFF_UNTIL_TARGET
+            and (
+                self._smart_eco_previous_mode != SMART_ECO_MODE_ALWAYS_ON
+                or source == "manual_switch"
+            )
+        ):
+            # A person's OFF ends the bypass: the tank it was heating is off,
+            # so nothing would ever satisfy it. The policy it replaced comes
+            # back first and takes the OFF as it takes any other, paused below.
+            # Left to the cycle's end or the time bound, it came back with no
+            # pause, and the next eco window switched the tank on again.
+            # Not back to Always ON for an OFF from the entity: that policy
+            # ignores one, so the tank would go on heating.
+            await self.async_set_smart_eco_mode(
+                self._smart_eco_previous_mode or SMART_ECO_MODE_AUTO_RESUME,
+                source="off_until_target",
+                recalculate=False,
+            )
+
         if (
             self._smart_eco_mode in (SMART_ECO_MODE_OFF, SMART_ECO_MODE_OFF_UNTIL_TARGET)
             or not self._has_eco_condition()

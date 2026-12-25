@@ -131,6 +131,22 @@ class DisinfectionMixin:
                     SMART_ECO_MODE_OFF_UNTIL_TARGET, source="disinfect_asap"
                 )
                 await self._async_control_heating()
+            elif (
+                self._legionella_mode not in LEGIONELLA_BYPASS_ECO_MODES
+                and self._off_until_target_for_disinfection
+                and self._smart_eco_mode == SMART_ECO_MODE_OFF_UNTIL_TARGET
+            ):
+                # And the way back: "(eco)" chosen while the cycle heats
+                # regardless asks it to wait from now on. The bypass was taken
+                # out for the cycle, so it goes, and the gate parks the tank
+                # (smart_eco_last_heating_mode still carries the cycle's
+                # performance across). It used to heat on until the 8 h bound.
+                # A bypass a person chose on the Smart Eco select for a cycle
+                # that was waiting stays. The mode test is belt and braces, as
+                # in _end_disinfection; not covered.
+                await self._async_restore_previous_eco_mode(
+                    "the cycle now waits for eco"
+                )
             return
 
         if self._legionella_mode == LEGIONELLA_MODE_OFF:
