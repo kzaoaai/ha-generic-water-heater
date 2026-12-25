@@ -134,6 +134,20 @@ class SurplusBoostMixin:
         heater = self.hass.states.get(self.heater_entity_id)
         return heater is not None and heater.state == STATE_ON
 
+    def _element_on_or_away(self) -> bool:
+        """Whether the element is on, or was on when its relay went unavailable.
+
+        What a network blip leaves behind: the relay is off the network and
+        its contact has not moved. Asked only where a reading is kept for a
+        running element (wh25-62). Unavailable alone: a command to it is
+        dropped, so nothing can be started by it. A relay that reads unknown
+        takes commands, and a missing one is not coming back.
+        """
+        heater = self.hass.states.get(self.heater_entity_id)
+        if heater is not None and heater.state == STATE_UNAVAILABLE:
+            return self._relay_last_on
+        return self._element_reads_on()
+
     def _surplus_boost_active(self) -> bool:
         """Whether control is aiming at the boost target right now.
 
@@ -475,27 +489,25 @@ class SurplusBoostMixin:
     def _start_waits_for_grace(self) -> bool:
         """Whether a start is put off to the end of the startup grace.
 
-        The fit sizes nothing inside the grace, so an element that reads off
-        was let on unsized there: a tank the fit had been holding back beside
-        its sibling was switched on by a restart, and off again when the grace
-        ended. So surplus heat does not start inside it. Nor does the start of
-        a tank the fit was holding when Home Assistant went down, while no eco
-        input allows heat yet: its operation mode was left at electric, which
-        the grace would otherwise take as a mode to control to. An element
-        that is on is left alone, and heat something else allows (a person,
-        the utility, the template) starts as it always has.
+        A tank that was off stays off while the policy enforces and no eco
+        input allows heat (the owner's decision, 2026-12-25, wh25-63: nothing
+        switches a load because Home Assistant restarted). The grace keeps the
+        restored mode because a false condition may only be unread; keeping
+        electric there also switched an off element on, on a generator that
+        was read plainly.
+
+        Nor does surplus heat start inside it: the fit sizes nothing there,
+        and a tank it had been holding back beside its sibling was let on
+        unsized by a restart, and off again when the grace ended.
+
+        An element that is on is left alone, and heat something allows (a
+        person, the utility, the template) starts as it always has.
         """
-        if (
-            self._surplus_power_entity is None
-            or not self._startup_grace_active
-            or self._element_reads_on()
-        ):
+        if not self._startup_grace_active or self._element_reads_on():
             return False
-        return self._heat_hangs_on_surplus() or (
-            self._carried_fit_hold
-            and self._is_smart_eco_enforcing()
-            and not self._eco_condition_met
-        )
+        if self._is_smart_eco_enforcing() and not self._eco_condition_met:
+            return True
+        return self._surplus_power_entity is not None and self._heat_hangs_on_surplus()
 
     def _surplus_fit_applies(self) -> bool:
         return self._surplus_power_entity is not None and self._heat_depends_on_surplus()

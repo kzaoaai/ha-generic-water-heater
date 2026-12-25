@@ -861,8 +861,7 @@ async def test_a_rename_inside_the_grace_does_not_make_it_endless(hass, world): 
 
 
 async def test_the_grace_delays_no_start_the_surplus_does_not_decide(hass, world):  # noqa: F811
-    """On the utility the heat is the utility's, and a tank that was not being
-    held keeps its restored mode, as it always has."""
+    """On the utility the heat is the utility's."""
     with freeze_time(T0) as frozen:
         await restart_beside_a_running_sibling(hass, source="Utility", stagger=0.0)
         supply = Supply(hass, pv=2300, house=600, full=False)
@@ -870,12 +869,14 @@ async def test_the_grace_delays_no_start_the_surplus_does_not_decide(hass, world
         assert relay(hass, UPSTAIRS_SWITCH) == STATE_ON
 
 
-async def test_the_grace_delays_no_start_the_fit_was_not_holding(hass, world):  # noqa: F811
+async def test_the_grace_starts_no_tank_the_fit_was_not_holding_either(hass, world):  # noqa: F811
+    """No input allows heat yet, so it waits like any other (wh25-63,
+    2026-12-25; up to 4.9.2 only a tank the fit had held did)."""
     with freeze_time(T0) as frozen:
         await restart_beside_a_running_sibling(hass, held=None, stagger=0.0)
         supply = Supply(hass, pv=2300, house=600, full=False)
         await run(hass, frozen, supply, 10)
-        assert relay(hass, UPSTAIRS_SWITCH) == STATE_ON
+        assert relay(hass, UPSTAIRS_SWITCH) == STATE_OFF
 
 
 async def test_the_grace_delays_nothing_without_the_power_sensor(hass, world):  # noqa: F811

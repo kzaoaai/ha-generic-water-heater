@@ -494,6 +494,10 @@ class GenericWaterHeater(
         # had none. Empty at load: a restart or a reload rides through nothing.
         self._eco_input_last: dict[tuple[str, str], bool] = {}
         self._eco_input_missing_since: dict[tuple[str, str], datetime] = {}
+        # Whether the relay read on when it last read anything
+        # (_element_on_or_away). False until it has been seen on: a restart
+        # or a reload rides through nothing here either.
+        self._relay_last_on = False
         self._utility_active_since: datetime | None = None
         self._utility_credited = False
         self._eco_hold_timer = None
@@ -519,9 +523,6 @@ class GenericWaterHeater(
         # _forecast_poor), so a reload restores them and never uses them.
         self._carried_surplus = False
         self._carried_forecast_poor = False
-        # The surplus fit was holding this heater's start when Home Assistant
-        # went down (_start_waits_for_grace).
-        self._carried_fit_hold = False
         self._surplus_boost_lockout_timer = None
         # The end of a give-way wait, while that is what the lockout is: the
         # fleet may bring it forward (_surplus_room_returned).
@@ -1393,9 +1394,6 @@ class GenericWaterHeater(
                 )
                 is True
             )
-            self._carried_fit_hold = str(
-                old_state.attributes.get("fleet_hold_reason") or ""
-            ).startswith("surplus")
             self._carried_forecast_poor = (
                 old_state.attributes.get("forecast_preheat_active") is True
                 and self._forecast_preheat is not None
@@ -1474,6 +1472,7 @@ class GenericWaterHeater(
         ):
             self._attr_available = True
             self._last_commanded_switch_state = heater_switch.state
+            self._relay_last_on = heater_switch.state == STATE_ON
             # A restart or reload loses the fleet's view of what is drawing. A
             # heater found already ON has to open its stagger window before any
             # sibling asks, or the sibling steps straight onto it.

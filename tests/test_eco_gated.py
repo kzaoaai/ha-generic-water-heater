@@ -83,8 +83,9 @@ async def test_a_shed_heater_is_not_gated(hass, world):
 
 async def test_the_startup_grace_heats_regardless(hass, world):
     """Inside the grace a FALSE condition neither parks nor restores: the restored
-    mode stands and the heater may heat with the condition false (review
-    2026-10-08, sixth pass). Not gated until the grace ends."""
+    mode stands and an element that is on may go on heating with the condition
+    false (review 2026-10-08, sixth pass; one that is off is not started,
+    wh25-63). Not gated until the grace ends."""
     heater = await _eco_heating(hass)
     heater._startup_grace_active = True
     heater.async_write_ha_state()

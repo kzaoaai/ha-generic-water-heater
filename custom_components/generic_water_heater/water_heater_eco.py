@@ -290,7 +290,11 @@ class SmartEcoMixin:
         # element is seen off the reading is spent until a definite one
         # arrives: a relay that came back from unavailable reading on
         # reopened a closed ride (third review).
-        if not self._element_reads_on():
+        # A relay that is unavailable has not been seen off (the owner's
+        # decision, 2026-12-25, wh25-62): one network blip takes the inverter
+        # and the relay together, and counting it as off parked a heating
+        # tank and cycled its relay when both came back.
+        if not self._element_on_or_away():
             self._eco_input_last[key] = False
             return False
         return now - since < self._eco_dropout
@@ -340,8 +344,9 @@ class SmartEcoMixin:
         # the relay reads on and is dropped at the first read with it off, so
         # it keeps an element on and never switches one on later (sixth
         # review: a moved timestamp let a draw after a reload start heat on a
-        # utility seen for 36 s).
-        if self._utility_credited and not self._element_reads_on():
+        # utility seen for 36 s). A relay that only dropped off the network
+        # keeps it, as it keeps a ride (_eco_input_reading).
+        if self._utility_credited and not self._element_on_or_away():
             self._utility_credited = False
         return self._utility_credited or now - self._utility_active_since >= self._utility_hold
 
@@ -351,8 +356,8 @@ class SmartEcoMixin:
     def _eco_holds_refresh(self) -> None:
         """Read the inputs again before control acts, while a ride is open.
 
-        A ride-through keeps a reading only for an element that is on, and the
-        eco condition is cached. Reviews found three ways for it to go stale
+        A ride-through keeps a reading only for an element that is on (or was,
+        when its relay went unavailable), and the eco condition is cached. Reviews found three ways for it to go stale
         (the relay going off during a ride, a relay back from unavailable, a
         switch entity re-added with no old state); each let a control pass
         switch an off element on against an unavailable input. Read at the top

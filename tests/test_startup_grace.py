@@ -87,6 +87,8 @@ async def start_heating_tank(hass, *, running: bool = False):
     )
     hass.states.async_remove(PV_EXCESS)
     hass.states.async_set(UPSTAIRS_SENSOR, "40.7")
+    # Mid-heat: the relay is on. Off, a start leaves it off (wh25-63).
+    hass.states.async_set(UPSTAIRS_SWITCH, STATE_ON)
     if not running:
         hass.set_state(CoreState.starting)
     entry = build_entry(
@@ -175,7 +177,12 @@ async def test_a_relay_replaying_states_at_startup_is_not_a_person(hass, world):
         assert commands["n"] < COMMAND_CAP, "override and control loop chased each other"
         assert attrs["smart_eco_pause_reason"] is None
         assert heater(hass).state == "electric"
-        # ...and the control loop put the switch back where it should be.
+        # It ended off, and no eco input has been read: it stays off until one
+        # allows heat (the owner's decision, 2026-12-25, wh25-63; up to 4.9.2
+        # the control loop switched it back on).
+        assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_OFF
+        hass.states.async_set(PV_EXCESS, STATE_ON)
+        await hass.async_block_till_done()
         assert hass.states.get(UPSTAIRS_SWITCH).state == STATE_ON
 
 

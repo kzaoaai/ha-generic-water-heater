@@ -159,7 +159,7 @@ diagnostics and anything reading the entry see no sections.
 | `utility_entity` | entity_id | empty | Says the utility supply is carrying the house. While active and the heater's **Eco: Use Utility** switch is on, heating is allowed up to the normal target. Adds that switch. |
 | `utility_state` | string | `on` | The state of `utility_entity` that means active, for example `Utility` for an enum power-source sensor. Compared ignoring case. |
 | `utility_hold_seconds` | seconds | `0` | How long `utility_entity` must read active before it allows heating, so a source that flips to Utility for a few seconds does not start the element. Leaving the utility still stops heating at once. A utility already active when the heater loads counts at once. `0` = at once. |
-| `eco_input_dropout_seconds` | seconds | `0` | How long the surplus or utility entity may read unavailable or unknown before it counts as inactive and Smart Eco parks the tank. It keeps its last reading meanwhile. Only a reading seen since the heater loaded is kept, and an inactive one allows nothing. `0` = at once. |
+| `eco_input_dropout_seconds` | seconds | `0` | How long the surplus or utility entity may read unavailable or unknown before it counts as inactive and Smart Eco parks the tank. It keeps its last reading meanwhile, for an element that is on; a relay that was on and is unavailable itself still counts, so a network blip that takes both does not cycle the element. Only a reading seen since the heater loaded is kept, and an inactive one allows nothing. `0` = at once. |
 | `eco_mode_template_condition` | template | empty | Optional extra term: a boolean template that also allows heating when true. If this and both entities are empty, Smart Eco Mode entities are not created and no Smart Eco policy is applied. |
 | `surplus_boost_target_temperature` | number | empty | The boost target, and the boost's peak: the boost stops at exactly this temperature. Needs `surplus_entity`. Not limited by `max_temp`, which only bounds the target dial. Adds the **Boost: Use PV Excess** switch. Empty = no boost. |
 | `surplus_boost_give_way` | boolean | `true` | Give way to a colder tank: a tank heating only for its boost steps aside when another heater on the same surplus, still below its own normal target, cannot be carried on top of it. Needs `surplus_power_entity`. See the surplus fit below. |
@@ -438,16 +438,16 @@ At startup the eco inputs (the surplus and utility entities, or the template's s
 have loaded yet, and a sensor with a delay
 reads a plausible `off` until the delay passes. Such a condition can't be evaluated yet; it isn't
 false. So for 3 minutes after Home Assistant finishes starting, a **false** condition doesn't park
-the tank. The heater keeps the mode it had before the restart and controls to target as before,
-with Smart Eco State reading `Starting up`. A **true** condition is acted on at once. When the
+the tank. The heater keeps the mode it had before the restart, with Smart Eco State reading
+`Starting up`: an element that is on goes on heating to its target, and one that is off is not
+switched on until something allows heat. A **true** condition is acted on at once. When the
 window ends, the condition is enforced as usual. The window is time-bounded, so a source that never
 comes back can't keep eco bypassed.
 
 With a `surplus_power_entity` set, a heater that is off does not start on surplus heat inside the
-window, because nothing is sized there: it reads `Waiting for more surplus` and is sized when the
-window ends. The same goes for a heater whose start was waiting on the surplus when Home Assistant
-went down, for as long as no eco input allows heat. Anything else that starts heat (the ON button,
-the utility, the template) is not delayed.
+window either, because nothing is sized there: it reads `Waiting for more surplus` and is sized when
+the window ends. Anything else that starts heat (the ON button, the utility, the template, a heater
+with Smart Eco off) is not delayed.
 
 A surplus boost that was running when Home Assistant went down is kept through the same window
 (4.6.7). The surplus entity reads inactive while it is missing, unavailable or inside its own

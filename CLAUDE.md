@@ -360,6 +360,19 @@ use `finite()` themselves.
 For `STARTUP_GRACE` (3 min since 4.6.7, the owner's choice; 2 before) after
 `homeassistant_started` — not after entity load — a FALSE eco condition neither parks nor
 restores; the restored mode stands. A TRUE one is trusted at once.
+**An element that is off is not switched on meanwhile** (the owner's decision, 2026-12-25, wh25-63:
+nothing switches a load because Home Assistant restarted; since 4.9.3). Up to 4.9.2 the
+restored electric was also controlled to target, so a tank whose relay was off started heating with
+the power source reading "Generator" plainly, until the grace ended. `_start_waits_for_grace` defers
+it with a fleet hold (reason `startup: …`) while the policy enforces and the condition is false. An
+element that is on stays on, which is what the grace is for; what pauses Smart Eco at any other time
+(the ON button, electric set from off), Smart Eco off, a bypass disinfection cycle and a true
+condition start at once. `performance` picked on a tank already at electric pauses nothing, so it
+waits too. The rule asks what the element does now, not what it did at the restart: one that went
+off inside the grace (a shed, the target, the wall switch) waits as well. The cost: a tank whose
+relay a restart left off waits for its source to be read (and a utility for its hold), and is parked
+if that has not happened 3 minutes after `homeassistant_started`.
+Pinned in `tests/test_blip_and_restart.py`.
 Switch flips in that window are not manual intent. Only a real start gets the window: a
 config-entry reload has its sources loaded. Without this, every restart switched heating tanks off
 because the template's source entities did not exist yet.
@@ -375,18 +388,16 @@ end: a reload inside the grace drops the grace's timer and the reloaded heater g
 one-shot at the end left the cycle at electric, heating to the normal target and banking no hold
 (a review's repro). A tank restored at OFF needs no handover: the gate restores
 `smart_eco_last_heating_mode`, which the start set to PERFORMANCE. The cost: a tank restored at
-electric heats to its normal target for the rest of the grace before the cycle takes over.
+electric with its element on heats to its normal target for the rest of the grace before the cycle
+takes over.
 
 **No start on the surplus inside the grace** (wh25-5, 2026-12-25; only with a surplus power sensor).
 The fit sizes nothing there, and `_heat_depends_on_surplus` being false let the start through
 unsized: a tank held back beside its running sibling was switched on by a restart, released when the
 grace ended, and locked out. `_start_waits_for_grace` defers it with a fleet hold; the grace's end
-runs control and sizes it. It also defers a tank the fit was holding when Home Assistant went down
-(`_carried_fit_hold`, from the restored `fleet_hold_reason`) while the policy enforces and no input
-allows heat yet, because the surplus entity is usually still missing then and the restored electric
-would start it. That carry only ever withholds a start, so it is not one for `_carry_in_force`. A
-tank restored at electric that nothing was holding still starts, as before: that is the grace's
-recorded design.
+runs control and sizes it. In 4.9.2 it also deferred a tank the fit was holding when Home Assistant
+went down (`_carried_fit_hold`, from the restored `fleet_hold_reason`), because the surplus entity is
+usually still missing then. The rule above covers every tank in that state, so the carry is gone.
 
 The boost's inputs are carried through the same window (4.6.7). The grace kept the mode, but the
 boost needs `_surplus_active`, and a surplus entity that is missing, unavailable or inside its own
@@ -579,9 +590,9 @@ and a credit given at a replayed ON lifted a park the grace then kept lifted. Th
 (`_utility_credited`), not a moved timestamp: it counts only while the relay reads on and is
 dropped at the first read with it off (a moved timestamp outlived the element and a later draw
 started heat on a utility seen for seconds); a credited ride earns nothing, so the hold counts
-again from the utility's return. The cost: inside the hold window after a credit, a relay blip of a
-few seconds drops the credit, so the relay is switched off when it returns and on again when the
-hold completes (seventh review; at 0 nothing happens). Without the credit a hold longer than the grace parked
+again from the utility's return. Up to 4.9.2 a relay blip of a few seconds inside the hold window
+after a credit dropped it, so the relay was switched off when it returned and on again when the hold
+completed (seventh review); an unavailable relay keeps it since (below). Without the credit a hold longer than the grace parked
 a heating tank and started it again at every restart; credited at the first read with no relay
 test, a reload inside a hold started heat.
 `eco_input_dropout_seconds`: a surplus or utility entity that reads unavailable or unknown keeps
@@ -596,6 +607,18 @@ ride is also spent at every switch event that does not read on (`_async_switch_c
 OFF echo starts no control pass, and a utility hold carried across that OFF counted time the
 utility was not seen (fifth review). With that spend in place no test pins the control-pass read;
 it stays as the guarantee that does not depend on which events arrive.
+**An unavailable relay has not been seen off** (the owner's decision, 2026-12-25, wh25-62; since
+4.9.3). One network blip takes the inverter's sensors and the relay together, and "reads on"
+is false for an unavailable relay, so the ride was spent, the tank parked, its relay switched off as
+it returned and on again when the hold completed. That is from a test. The blip seen on production
+(2026-12-25, relay away 35 s) parked a tank whose element was off, so no relay moved, and it would
+park it still: only a running element rides. `_element_on_or_away` keeps the ride and the credit
+while the relay is `unavailable` and its last reading was on (`_relay_last_on`), inside the same
+bound. It cannot start heat: Home Assistant drops a command to an unavailable entity, a relay that comes back off spends
+the reading at that event, and a second drop after that finds `_relay_last_on` False. `unknown`
+(commands are sent to it) and a removed relay still spend it, and a relay away since the load has
+never been seen on. The third review's case, a relay that was off, went away and came back on, is
+unchanged and still pinned.
 Only a reading seen since the load is kept (a restart rides through nothing). Memory is keyed by
 (entity, active state): one power-source sensor can be both surplus and utility. A ridden utility
 keeps a hold already earned and earns none. A definite "off" right after a ride is not the surplus
@@ -1048,6 +1071,12 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 
 ## Open items
 
+- **Two owner's decisions of 2026-12-25 (wh25-62, wh25-63), released in 4.9.3 on 2026-12-26, not
+  seen on hardware.** A network blip switches no heating tank off (`_element_on_or_away`, in "The
+  eco condition has named inputs") and a restart switches no tank on (`_start_waits_for_grace`, in
+  "A Home Assistant start is not the eco condition going false"). To see on hardware: after a restart with
+  no source allowing heat, a tank that was off stays off with Smart Eco State `Starting up`; after
+  a blip under 90 s that takes the power source and the relay, the relay has not moved.
 - **Six fixes from the 2026-12-25 review of the energy integrations (wh25-1 to wh25-6), written and
   released (4.9.2) the same day, not seen on hardware.** wh25-2 to wh25-6 are described in their sections.
   wh25-1: renaming the heater's entity removes it and adds the same object back with no reload, and

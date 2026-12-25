@@ -533,8 +533,11 @@ class SwitchControlMixin:
         old_state = event.data.get("old_state")
         new_state = event.data.get("new_state")
         _LOGGER.debug("New switch state = %s", new_state)
+        if new_state is None or new_state.state != STATE_UNAVAILABLE:
+            self._relay_last_on = new_state is not None and new_state.state == STATE_ON
         if new_state is None or new_state.state != STATE_ON:
-            # wh-12: spend an open ride the moment the relay stops reading on.
+            # wh-12: spend an open ride the moment the relay reads off
+            # (unavailable is not off: _element_on_or_away).
             # The control pass reads the inputs too, which is what keeps a ride
             # from starting heat; this keeps a utility hold from being carried
             # across an OFF no control pass followed (our own echo starts none),
@@ -1051,7 +1054,8 @@ class SwitchControlMixin:
             self._off_until_target_reclaim = False
         if smart_eco_active and self._startup_grace_active and not self._eco_condition_met:
             # Neither park nor restore: the mode restored from before the
-            # restart stands, and controls to target as it did then. A true
+            # restart stands, and an element that is on controls to target as it
+            # did then. One that is off waits (`_start_waits_for_grace`). A true
             # condition is trusted at once -- only a false one is suspect.
             self._debug_log("decision: startup grace, eco condition not yet trusted -> keeping %s", self._current_operation)
         elif smart_eco_active:
@@ -1255,7 +1259,12 @@ class SwitchControlMixin:
             decision = FleetDecision(
                 admitted=False,
                 retry_after=STARTUP_GRACE.total_seconds(),
-                reason="surplus: sized once Home Assistant has settled",
+                # "surplus" at the front is what the state label goes by.
+                reason=(
+                    "surplus: sized once Home Assistant has settled"
+                    if self._eco_condition_met
+                    else "startup: no eco input allows heat yet"
+                ),
             )
         elif (heater is None or heater.state != STATE_ON) and self._surplus_fit_applies():
             distance, extra = self._surplus_distance()
