@@ -1071,12 +1071,13 @@ the `water_heater*.py` modules. `heat_rate.py`, `energy_split.py`, `element_heal
 
 ## Open items
 
-- **Two owner's decisions of 2026-12-25 (wh25-62, wh25-63), released in 4.9.3 on 2026-12-26, not
-  seen on hardware.** A network blip switches no heating tank off (`_element_on_or_away`, in "The
-  eco condition has named inputs") and a restart switches no tank on (`_start_waits_for_grace`, in
-  "A Home Assistant start is not the eco condition going false"). To see on hardware: after a restart with
-  no source allowing heat, a tank that was off stays off with Smart Eco State `Starting up`; after
-  a blip under 90 s that takes the power source and the relay, the relay has not moved.
+- **Two owner's decisions of 2026-12-25 (wh25-62, wh25-63), released in 4.9.3 on 2026-12-26, live on
+  the install since that day's 01:48 (local) restart.** A network blip switches no heating tank off
+  (`_element_on_or_away`, in "The eco condition has named inputs") and a restart switches no tank on
+  (`_start_waits_for_grace`, in "A Home Assistant start is not the eco condition going false"). SEEN
+  after the 04:25 restart the same day: both tanks, off and held by the eco condition before it,
+  stayed off with Smart Eco State `Starting up`. To see on hardware: after a blip under 90 s that
+  takes the power source and the relay, the relay has not moved.
 - **Six fixes from the 2026-12-25 review of the energy integrations (wh25-1 to wh25-6), written and
   released (4.9.2) the same day, not seen on hardware.** wh25-2 to wh25-6 are described in their sections.
   wh25-1: renaming the heater's entity removes it and adds the same object back with no reload, and
